@@ -17,3 +17,5 @@ export async function pay(amount: number) {
   const r = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST" });
   return axios.get(`${process.env.API_BASE}/rates`);
 }
+
+export const apiBase = process.env.API_BASE ?? "http://localhost:3000";

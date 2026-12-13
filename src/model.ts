@@ -23,6 +23,8 @@ export interface EnvRead {
 	line: number;
 	function: string;
 	via: string;
+	/** the code supplies a fallback, so a newcomer doesn't have to set it to get started */
+	default: boolean;
 }
 
 export interface FileResult {
@@ -43,6 +45,8 @@ export interface ServiceGroup {
 	about: string;
 	sites: Located<CallSite>[];
 	files: string[];
+	/** lines that actually talk to the service (not client setup or URL mentions) */
+	calls: number;
 	/** a named service (Stripe, AWS S3) rather than a bare host or unknown destination */
 	known: boolean;
 }
@@ -50,7 +54,11 @@ export interface ServiceGroup {
 export interface EnvVar {
 	name: string;
 	reads: Located<EnvRead>[];
-	/** service this variable most likely configures, and why */
+	/** read somewhere without a fallback: the code needs it set */
+	required: boolean;
+	/** listed in .env.example (or similar); undefined when the project has no such file */
+	documented?: boolean;
+	/** service this variable configures, and why we think so */
 	service?: string;
 	reason?: string;
 }
@@ -61,6 +69,8 @@ export class Model {
 	readonly onDidChange = this.changed.event;
 	stats: { files: number; parsed: number; ms: number } | undefined;
 	scanning = false;
+	/** names from .env.example-style files; undefined if the project has none */
+	documented: Set<string> | undefined;
 
 	clear(): void {
 		this.files.clear();
@@ -92,10 +102,13 @@ export class Model {
 				}
 				let g = byName.get(c.service);
 				if (!g) {
-					g = { name: c.service, category: c.category, about: c.about, sites: [], files: [], known: !GENERIC_CATEGORIES.has(c.category) };
+					g = { name: c.service, category: c.category, about: c.about, sites: [], files: [], calls: 0, known: !GENERIC_CATEGORIES.has(c.category) };
 					byName.set(c.service, g);
 				}
 				g.sites.push({ file: f.path, item: c });
+				if (c.kind === 'call') {
+					g.calls++;
+				}
 			}
 		}
 		for (const g of byName.values()) {
@@ -104,7 +117,9 @@ export class Model {
 		}
 		// named services first (most used first), then raw hosts, internal services, and unknown destinations last
 		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2 : g.known ? 0 : 1;
-		return [...byName.values()].sort((a, b) => rank(a) - rank(b) || b.sites.length - a.sites.length || a.name.localeCompare(b.name));
+		// within a rank: services the code actually calls before ones it only sets up or mentions
+		return [...byName.values()].sort((a, b) => rank(a) - rank(b) || Number(b.calls > 0) - Number(a.calls > 0)
+			|| b.calls - a.calls || b.sites.length - a.sites.length || a.name.localeCompare(b.name));
 	}
 
 	envVars(): EnvVar[] {
@@ -113,43 +128,58 @@ export class Model {
 			for (const e of f.env) {
 				let v = byName.get(e.name);
 				if (!v) {
-					v = { name: e.name, reads: [] };
+					v = { name: e.name, reads: [], required: false };
 					byName.set(e.name, v);
 				}
 				v.reads.push({ file: f.path, item: e });
+				v.required ||= !e.default;
 			}
 		}
 		const services = this.services().filter(s => s.known);
 		for (const v of byName.values()) {
-			const name = v.name.toLowerCase();
-			// 1. the variable is named after the service: STRIPE_SECRET_KEY, AWS_REGION, OPENAI_API_KEY
-			const byWord = services.find(s => serviceWords(s.name).some(w => name.includes(w)));
-			if (byWord) {
-				v.service = byWord.name;
-				v.reason = 'named after it';
-				continue;
+			if (this.documented) {
+				v.documented = this.documented.has(v.name);
 			}
-			// 2. it's read in the same function that talks to exactly one service
-			const near = new Set<string>();
+			// 1. passed straight into a client on the same line/statement: S3Client({ region: process.env.REGION })
 			for (const r of v.reads) {
-				const f = this.files.get(r.file);
-				for (const c of f?.calls ?? []) {
-					if (c.function === r.item.function && !GENERIC_CATEGORIES.has(c.category)) {
-						near.add(c.service);
-					}
+				const hit = this.files.get(r.file)?.calls.find(c => !GENERIC_CATEGORIES.has(c.category)
+					&& r.item.line >= c.line && r.item.line <= c.end_line);
+				if (hit) {
+					v.service = hit.service;
+					v.reason = `passed to the ${hit.service} client in ${r.file}:${r.item.line}`;
+					break;
 				}
 			}
-			if (near.size === 1) {
-				v.service = [...near][0];
-				v.reason = 'read where it is called';
+			if (v.service) {
+				continue;
+			}
+			// 2. named after the service, as a whole word: STRIPE_SECRET_KEY, AWS_REGION, MONGODB_URI (MONGO_URL too).
+			// On a tie, the service whose name matches most completely wins: OPENAI_API_KEY -> OpenAI, not Azure OpenAI.
+			const tokens = v.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+			const matches = (w: string) => tokens.some(t => t === w || (w.length >= 4 && t.startsWith(w)) || (t.length >= 5 && w.startsWith(t)));
+			let best: { name: string; score: number } | undefined;
+			for (const s of services) {
+				const ws = serviceWords(s.name);
+				const hit = ws.filter(matches).length;
+				const score = hit / Math.max(ws.length, 1);
+				if (hit && (!best || score > best.score)) {
+					best = { name: s.name, score };
+				}
+			}
+			if (best) {
+				v.service = best.name;
+				v.reason = `named after ${best.name}`;
 			}
 		}
-		return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+		return [...byName.values()].sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name));
 	}
 }
 
 /** Distinctive words of a service name: "AWS S3" -> ["aws", "s3"], "Google Gemini / Vertex AI" -> ["gemini", "vertex"]. */
 export function serviceWords(service: string): string[] {
-	const stop = new Set(['google', 'cloud', 'api', 'apis', 'the', 'and', 'or', 'sdk', 'server', 'remote', 'tools', 'service', 'ai']);
-	return service.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !stop.has(w));
+	const stop = new Set(['google', 'cloud', 'api', 'apis', 'the', 'and', 'sdk', 'server', 'remote', 'tools', 'service',
+		'sign', 'graph', 'conversions', 'meta', 'database', 'storage', 'search', 'blob', 'http', 'network', 'orm', 'sql', 'task', 'queue', 'exporter']);
+	// short words only when they are real acronyms (aws, s3, sqs, ses); no "in", "or", "ai"
+	const acronyms = new Set(['aws', 's3', 'sqs', 'sns', 'ses', 'gcs', 'mcp', 'kms']);
+	return service.toLowerCase().split(/[^a-z0-9]+/).filter(w => !stop.has(w) && (w.length >= 4 || acronyms.has(w)));
 }

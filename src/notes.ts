@@ -40,13 +40,26 @@ export function onboardingNotes(model: Model, project: string): string {
 		out.push('');
 	}
 	if (env.length) {
+		const required = env.filter(v => v.required);
+		const optional = env.filter(v => !v.required);
 		out.push('## Needed to run locally', '');
-		out.push('Environment variables the code reads:', '');
-		for (const v of env) {
+		const line = (v: typeof env[number]) => {
 			const r = v.reads[0];
-			out.push(`- \`${v.name}\`${v.service ? ` (${v.service})` : ''}: read in ${r.file}:${r.item.line}${v.reads.length > 1 ? ` and ${v.reads.length - 1} other place(s)` : ''}`);
+			const doc = v.documented === false ? ' (not in .env.example)' : '';
+			return `- \`${v.name}\`${v.service ? ` (${v.service})` : ''}${doc}: read in ${r.file}:${r.item.line}${v.reads.length > 1 ? ` and ${v.reads.length - 1} other place(s)` : ''}`;
+		};
+		if (required.length) {
+			out.push(`**No default in the code (${required.length})**: set these to run the parts that use them.`, '');
+			out.push(...required.map(line), '');
 		}
-		out.push('');
+		if (optional.length) {
+			out.push(`**Have a default (${optional.length})**: optional to get started.`, '');
+			out.push(...optional.slice(0, 40).map(line));
+			if (optional.length > 40) {
+				out.push(`- … ${optional.length - 40} more`);
+			}
+			out.push('');
+		}
 	}
 	return out.join('\n');
 }

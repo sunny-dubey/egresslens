@@ -20,7 +20,8 @@ fn fixtures_match_expected() {
                               c["kind"].as_str().unwrap(), c["via"].as_str().unwrap()));
         }
         for e in d["env"].as_array().unwrap() {
-            rows.push(format!("{}:{} env {} via {}", path, e["line"], e["name"].as_str().unwrap(), e["via"].as_str().unwrap()));
+            let dflt = if e["default"].as_bool().unwrap_or(false) { " (has default)" } else { "" };
+            rows.push(format!("{}:{} env {} via {}{}", path, e["line"], e["name"].as_str().unwrap(), e["via"].as_str().unwrap(), dflt));
         }
     }
     rows.sort();

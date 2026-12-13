@@ -32,3 +32,5 @@ def summarize(text):
     return client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "content": text}])
 
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/XXX"
+
+LOG_LEVEL = os.getenv("LOG_LEVEL", "info")

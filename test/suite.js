@@ -32,12 +32,36 @@ exports.run = async function () {
 	const sites = api.services.getChildren(files[0]).map(n => api.services.getTreeItem(n));
 	assert.ok(sites[0].command && sites[0].command.command === 'vscode.open', 'call sites open the file');
 
-	// 3. Needed to run locally: keys grouped under their service
-	const groups = api.env.getChildren().map(n => [n.name, n.vars.map(v => v.name)]);
-	console.log('env:', JSON.stringify(groups));
-	const g = Object.fromEntries(groups);
-	assert.ok(g['Stripe'] && g['Stripe'].includes('STRIPE_SECRET_KEY'), 'STRIPE_SECRET_KEY under Stripe');
-	assert.ok(g['OpenAI'] && g['OpenAI'].includes('OPENAI_API_KEY'), 'OPENAI_API_KEY under OpenAI');
+	// 3. Needed to run locally: keys under their service, required vs default, documented in .env.example
+	const groups = api.env.getChildren();
+	const byName = Object.fromEntries(groups.map(n => [n.name, n.vars]));
+	console.log('env:', JSON.stringify(Object.fromEntries(groups.map(n => [n.name, n.vars.map(v =>
+		`${v.name}${v.required ? '' : ' (default)'}${v.documented === false ? ' (undocumented)' : ''}`)]))));
+	const names = g => (byName[g] || []).map(v => v.name);
+	assert.ok(names('Stripe').includes('STRIPE_SECRET_KEY'), 'STRIPE_SECRET_KEY under Stripe (named after it)');
+	assert.ok(names('AWS S3').includes('VITE_REGION'), 'VITE_REGION under AWS S3 (passed to its client)');
+	assert.ok(names('AWS S3').includes('BUCKET'), 'BUCKET under AWS S3 (passed to its client)');
+	assert.ok(names('Other settings with a default').includes('LOG_LEVEL'), 'LOG_LEVEL is optional');
+	const all = groups.flatMap(n => n.vars);
+	const v = name => all.find(x => x.name === name);
+	assert.strictEqual(v('STRIPE_SECRET_KEY').documented, true);
+	assert.strictEqual(v('RESEND_API_KEY').documented, false);
+	assert.strictEqual(v('RESEND_API_KEY').required, true);
+	assert.strictEqual(v('LOG_LEVEL').required, false);
+	console.log('env message:', api.env.view.message);
+
+	// a service that is only mentioned is described as such, not as "0 calls"
+	const slack = api.services.getChildren().find(n => n.group && n.group.name === 'Slack');
+	const slackDesc = api.services.getTreeItem(slack).description;
+	console.log('slack:', slackDesc);
+	assert.match(slackDesc, /set up or mentioned in 1 file/);
+
+	// category grouping
+	api.services.byCategory = true;
+	const cats = api.services.getChildren().map(n => n.name);
+	console.log('categories:', cats.join(' | '));
+	assert.ok(cats.includes('payments') && cats.includes('AI / LLM'));
+	api.services.byCategory = false;
 
 	// 4. inline labels on an open file
 	const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'py/billing.py'));

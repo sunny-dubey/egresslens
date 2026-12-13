@@ -39,6 +39,10 @@ pub struct EnvRead {
     pub line: usize,
     pub function: String,
     pub via: String,
+    /// the code supplies a fallback (getenv("X", "d"), process.env.X ?? "d", a settings field with a default):
+    /// a newcomer doesn't have to set it to get started
+    #[serde(default)]
+    pub default: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -341,6 +345,9 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
+            if k == "template_string" {
+                self.visit_children(n); // `${process.env.API_BASE}/rates` and calls inside substitutions
+            }
             return;
         } else if lang.is_js() && (k == "member_expression" || k == "subscript_expression") {
             static ENV: OnceLock<Regex> = OnceLock::new();
@@ -349,7 +356,11 @@ impl<'a> Walker<'a> {
                 if let Some(c) = rx(&ENV, r#"^(?:process\.env|import\.meta\.env)(?:\.([A-Za-z_][\w]*)|\[\s*['"]([^'"]+)['"]\s*\])$"#).captures(t) {
                     let name = c.get(1).or(c.get(2)).unwrap().as_str().to_string();
                     let via = if t.starts_with("import.meta") { "import.meta.env" } else { "process.env" };
-                    self.env.push(EnvRead { name, line: n.start_position().row + 1, function: self.func_name(), via: via.into() });
+                    let default = n.parent().map(|p| {
+                        p.kind() == "binary_expression" && p.child_by_field_name("left").map(|l| l.id()) == Some(n.id())
+                            && matches!(p.child_by_field_name("operator").map(|o| self.text(o)), Some("??") | Some("||"))
+                    }).unwrap_or(false);
+                    self.env.push(EnvRead { name, line: n.start_position().row + 1, function: self.func_name(), via: via.into(), default });
                     return;
                 }
             }
@@ -360,7 +371,7 @@ impl<'a> Walker<'a> {
                     let sym = join_symbol(&b, &rest);
                     if sym == "os.environ" && self.lang.string_kinds().contains(&idx.kind()) {
                         let name = self.text(idx).trim_matches(|c| c == '"' || c == '\'').to_string();
-                        self.env.push(EnvRead { name, line: n.start_position().row + 1, function: self.func_name(), via: "os.environ".into() });
+                        self.env.push(EnvRead { name, line: n.start_position().row + 1, function: self.func_name(), via: "os.environ".into(), default: false });
                     }
                 }
             }
@@ -391,8 +402,9 @@ impl<'a> Walker<'a> {
                     if let Some(left) = a.child_by_field_name("left") {
                         let field = self.text(left);
                         if field.chars().all(|c| c.is_alphanumeric() || c == '_') && !field.starts_with('_') {
+                            let default = a.child_by_field_name("right").is_some();
                             self.env.push(EnvRead { name: field.to_ascii_uppercase(), line: a.start_position().row + 1,
-                                function: name.to_string(), via: "settings field".into() });
+                                function: name.to_string(), via: "settings field".into(), default });
                         }
                     }
                 }
@@ -423,7 +435,9 @@ impl<'a> Walker<'a> {
         if matches!(symbol.as_str(), "os.getenv" | "os.environ.get" | "os.environ.setdefault" | "os.Getenv" | "os.LookupEnv")
  {
             if let Some(a) = &arg {
-                self.env.push(EnvRead { name: a.clone(), line, function: func, via: symbol.clone() });
+                let nargs = n.child_by_field_name("arguments").map(|x| x.named_child_count()).unwrap_or(0);
+                let default = nargs >= 2 || symbol == "os.LookupEnv";
+                self.env.push(EnvRead { name: a.clone(), line, function: func, via: symbol.clone(), default });
             }
             return;
         }

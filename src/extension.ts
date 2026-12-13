@@ -42,8 +42,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		status.show();
 	});
 
+	// which variables the project documents: only example/template files, never a real .env with secrets
+	const loadDocumented = async () => {
+		const files = await vscode.workspace.findFiles(
+			'{**/.env.example,**/.env.sample,**/.env.template,**/.env.dist,**/example.env,**/sample.env,**/env.example,**/.env.local.example}',
+			'**/node_modules/**', 20);
+		if (!files.length) {
+			model.documented = undefined;
+			return;
+		}
+		const names = new Set<string>();
+		for (const f of files) {
+			const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(f));
+			for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)) {
+				names.add(m[1]);
+			}
+		}
+		model.documented = names;
+		model.notify();
+	};
+	await loadDocumented();
+	const exampleWatcher = vscode.workspace.createFileSystemWatcher('**/{.env.example,.env.sample,.env.template,.env.dist,example.env,sample.env,env.example}');
+	exampleWatcher.onDidChange(loadDocumented);
+	exampleWatcher.onDidCreate(loadDocumented);
+	exampleWatcher.onDidDelete(loadDocumented);
+
 	context.subscriptions.push(
-		log, services.view, env.view, status, scanner,
+		log, services.view, env.view, status, scanner, exampleWatcher,
+		vscode.commands.registerCommand('egresslens.groupByCategory', () => {
+			services.byCategory = !services.byCategory;
+			services.refresh();
+		}),
 		vscode.languages.registerCodeLensProvider(
 			[{ scheme: 'file', pattern: new vscode.RelativePattern(folder, '**/*.{py,js,jsx,mjs,cjs,ts,tsx,mts,cts,go}') }],
 			new Lenses(model, root)),

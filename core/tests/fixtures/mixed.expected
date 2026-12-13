@@ -3,7 +3,7 @@ go/notify.go:14 Twilio [client setup] via URL argument
 go/notify.go:15 Twilio [call] via request object
 go/notify.go:20 env STRIPE_KEY via os.Getenv
 go/notify.go:22 Stripe [call] via package
-py/billing.py:10 env OPENAI_API_KEY via settings field
+py/billing.py:10 env OPENAI_API_KEY via settings field (has default)
 py/billing.py:14 HTTP / network (destination not in code) [client setup] via unknown destination
 py/billing.py:15 AWS S3 [client setup] via client argument
 py/billing.py:18 env STRIPE_API_KEY via os.environ
@@ -15,6 +15,7 @@ py/billing.py:28 HTTP / network (destination not in code) [call] via unknown des
 py/billing.py:31 OpenAI [client setup] via package
 py/billing.py:32 OpenAI [call] via package
 py/billing.py:34 Slack [reference] via URL literal
+py/billing.py:36 env LOG_LEVEL via os.getenv (has default)
 py/billing.py:9 env STRIPE_API_KEY via settings field
 web/api.ts:10 AWS S3 [client setup] via package
 web/api.ts:10 env VITE_REGION via import.meta.env
@@ -23,6 +24,8 @@ web/api.ts:15 Stripe [call] via package
 web/api.ts:16 Resend [call] via package
 web/api.ts:17 OpenAI [call] via URL argument
 web/api.ts:18 HTTP / network (destination not in code) [call] via unknown destination
+web/api.ts:18 env API_BASE via process.env
+web/api.ts:21 env API_BASE via process.env (has default)
 web/api.ts:6 Stripe [client setup] via package
 web/api.ts:6 env STRIPE_SECRET_KEY via process.env
 web/api.ts:7 Resend [client setup] via package

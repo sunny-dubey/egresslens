@@ -30,6 +30,7 @@ function openAt(root: string, file: string, line: number, col = 0): vscode.Comma
 
 // ------------------------------------------------------------------ external services
 type SNode =
+	| { type: 'category'; name: string; groups: ServiceGroup[] }
 	| { type: 'service'; group: ServiceGroup }
 	| { type: 'file'; group: ServiceGroup; file: string; sites: Located<CallSite>[] }
 	| { type: 'site'; site: Located<CallSite> };
@@ -38,6 +39,7 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 	private readonly changed = new vscode.EventEmitter<void>();
 	readonly onDidChangeTreeData = this.changed.event;
 	showSetup = true;
+	byCategory = false;
 	view?: vscode.TreeView<SNode>;
 
 	constructor(private readonly model: Model, private readonly root: string) {
@@ -73,7 +75,18 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 
 	getChildren(n?: SNode): SNode[] {
 		if (!n) {
-			return this.model.services(this.showSetup).map(group => ({ type: 'service', group }));
+			const groups = this.model.services(this.showSetup);
+			if (this.byCategory) {
+				const cats = new Map<string, ServiceGroup[]>();
+				for (const g of groups) {
+					cats.set(g.category, [...(cats.get(g.category) ?? []), g]);
+				}
+				return [...cats.entries()].map(([name, gs]) => ({ type: 'category', name, groups: gs }));
+			}
+			return groups.map(group => ({ type: 'service', group }));
+		}
+		if (n.type === 'category') {
+			return n.groups.map(group => ({ type: 'service', group }));
 		}
 		if (n.type === 'service') {
 			const byFile = new Map<string, Located<CallSite>[]>();
@@ -89,11 +102,20 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 	}
 
 	getTreeItem(n: SNode): vscode.TreeItem {
+		if (n.type === 'category') {
+			const item = new vscode.TreeItem(n.name, vscode.TreeItemCollapsibleState.Expanded);
+			item.description = n.groups.map(g => g.name).join(', ');
+			item.iconPath = new vscode.ThemeIcon(CATEGORY_ICONS[n.name] ?? 'plug');
+			return item;
+		}
 		if (n.type === 'service') {
 			const g = n.group;
-			const calls = g.sites.filter(s => s.item.kind === 'call').length;
+			const files = `${g.files.length} file${g.files.length === 1 ? '' : 's'}`;
 			const item = new vscode.TreeItem(g.name, vscode.TreeItemCollapsibleState.Collapsed);
-			item.description = `${g.category} · ${calls} call${calls === 1 ? '' : 's'} in ${g.files.length} file${g.files.length === 1 ? '' : 's'}`;
+			// "0 calls" reads like an error: say what was actually found
+			item.description = g.calls > 0
+				? `${this.byCategory ? '' : g.category + ' · '}${g.calls} call${g.calls === 1 ? '' : 's'} in ${files}`
+				: `${this.byCategory ? '' : g.category + ' · '}set up or mentioned in ${files}`;
 			item.iconPath = new vscode.ThemeIcon(CATEGORY_ICONS[g.category] ?? 'plug');
 			item.tooltip = new vscode.MarkdownString(`**${g.name}**: ${g.about}\n\n${g.files.length} file(s), ${g.sites.length} place(s) in the code.`);
 			return item;
@@ -121,9 +143,12 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 
 // ------------------------------------------------------------------ needed to run locally
 type ENode =
-	| { type: 'group'; name: string; vars: EnvVar[] }
+	| { type: 'group'; name: string; icon: string; tip: string; vars: EnvVar[]; collapsed: boolean }
 	| { type: 'var'; v: EnvVar }
-	| { type: 'read'; r: Located<{ line: number; function: string; via: string }> };
+	| { type: 'read'; r: Located<{ line: number; function: string; via: string; default: boolean }> };
+
+const OTHER_REQUIRED = 'Other settings without a default';
+const OTHER_OPTIONAL = 'Other settings with a default';
 
 export class EnvTree implements vscode.TreeDataProvider<ENode> {
 	private readonly changed = new vscode.EventEmitter<void>();
@@ -133,24 +158,55 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 	constructor(private readonly model: Model, private readonly root: string) {
 		model.onDidChange(() => {
 			this.changed.fire();
-			if (this.view) {
-				const n = model.envVars().length;
-				this.view.message = n ? `${n} environment variable${n === 1 ? '' : 's'} read by the code. Service keys usually go in a local .env file.` : undefined;
+			if (!this.view) {
+				return;
 			}
+			const vars = model.envVars();
+			if (!vars.length) {
+				this.view.message = undefined;
+				return;
+			}
+			const keys = vars.filter(v => v.service).length;
+			const required = vars.filter(v => v.required).length;
+			const undocumented = vars.filter(v => v.documented === false && v.required).length;
+			let msg = `${keys} key${keys === 1 ? '' : 's'} for external services; ${required} of ${vars.length} variables have no default in the code.`;
+			if (model.documented && undocumented) {
+				msg += ` ${undocumented} of those aren't in .env.example.`;
+			} else if (!model.documented) {
+				msg += ' This project has no .env.example to copy from.';
+			}
+			this.view.message = msg;
 		});
 	}
 
 	getChildren(n?: ENode): ENode[] {
 		if (!n) {
 			const vars = this.model.envVars();
-			const groups = new Map<string, EnvVar[]>();
+			const byService = new Map<string, EnvVar[]>();
+			const otherReq: EnvVar[] = [];
+			const otherOpt: EnvVar[] = [];
 			for (const v of vars) {
-				const key = v.service ?? 'Other configuration';
-				groups.set(key, [...(groups.get(key) ?? []), v]);
+				if (v.service) {
+					byService.set(v.service, [...(byService.get(v.service) ?? []), v]);
+				} else if (v.required) {
+					otherReq.push(v);
+				} else {
+					otherOpt.push(v);
+				}
 			}
-			return [...groups.entries()]
-				.sort(([a], [b]) => (a === 'Other configuration' ? 1 : 0) - (b === 'Other configuration' ? 1 : 0) || a.localeCompare(b))
-				.map(([name, vs]) => ({ type: 'group', name, vars: vs }));
+			const nodes: ENode[] = [...byService.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, vs]) => ({
+				type: 'group', name, icon: 'key', vars: vs, collapsed: false,
+				tip: `Keys and settings for ${name}: named after it, or passed straight into its client.`,
+			}));
+			if (otherReq.length) {
+				nodes.push({ type: 'group', name: OTHER_REQUIRED, icon: 'warning', vars: otherReq, collapsed: otherReq.length > 15,
+					tip: 'Read without a fallback: the code expects these to be set.' });
+			}
+			if (otherOpt.length) {
+				nodes.push({ type: 'group', name: OTHER_OPTIONAL, icon: 'settings-gear', vars: otherOpt, collapsed: true,
+					tip: 'The code supplies a default, so you can skip these to get started.' });
+			}
+			return nodes;
 		}
 		if (n.type === 'group') {
 			return n.vars.map(v => ({ type: 'var', v }));
@@ -163,20 +219,39 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 
 	getTreeItem(n: ENode): vscode.TreeItem {
 		if (n.type === 'group') {
-			const item = new vscode.TreeItem(n.name, vscode.TreeItemCollapsibleState.Expanded);
+			const item = new vscode.TreeItem(n.name, n.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded);
 			item.description = `${n.vars.length}`;
-			item.iconPath = new vscode.ThemeIcon(n.name === 'Other configuration' ? 'settings-gear' : 'key');
+			item.iconPath = new vscode.ThemeIcon(n.icon);
+			item.tooltip = n.tip;
 			return item;
 		}
 		if (n.type === 'var') {
-			const item = new vscode.TreeItem(n.v.name, vscode.TreeItemCollapsibleState.Collapsed);
-			item.description = `read in ${n.v.reads.length} place${n.v.reads.length === 1 ? '' : 's'}${n.v.reason ? ` · ${n.v.reason}` : ''}`;
-			item.iconPath = new vscode.ThemeIcon('symbol-constant');
+			const v = n.v;
+			const item = new vscode.TreeItem(v.name, vscode.TreeItemCollapsibleState.Collapsed);
+			const bits = [v.required ? 'no default' : 'has default'];
+			if (v.documented === false) {
+				bits.push('not in .env.example');
+			}
+			item.description = bits.join(' · ');
+			item.iconPath = new vscode.ThemeIcon(v.required ? 'circle-filled' : 'circle-outline',
+				v.required && v.documented === false ? new vscode.ThemeColor('list.warningForeground') : undefined);
+			const tip = new vscode.MarkdownString(`**${v.name}**\n\n`);
+			tip.appendMarkdown(v.required ? 'Read without a fallback: set it to run the code that uses it.\n\n'
+				: 'The code has a default, so it is optional to get started.\n\n');
+			if (v.reason) {
+				tip.appendMarkdown(`Linked to **${v.service}**: ${v.reason}.\n\n`);
+			}
+			if (v.documented !== undefined) {
+				tip.appendMarkdown(v.documented ? 'Listed in .env.example.' : 'Not listed in .env.example: ask a maintainer or read the code.');
+			}
+			tip.appendMarkdown(`\n\nRead in ${v.reads.length} place${v.reads.length === 1 ? '' : 's'}.`);
+			item.tooltip = tip;
 			return item;
 		}
 		const { file, item: r } = n.r;
 		const item = new vscode.TreeItem(`${path.basename(file)}:${r.line}`);
-		item.description = `${r.function === '<module>' ? 'module level' : r.function} · ${r.via}`;
+		item.description = `${r.function === '<module>' ? 'module level' : r.function}${r.default ? ' · has default' : ''}`;
+		item.tooltip = `${file}:${r.line} via ${r.via}`;
 		item.command = openAt(this.root, file, r.line);
 		return item;
 	}

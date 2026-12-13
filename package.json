@@ -92,10 +92,20 @@
     "command": "egresslens.toggleSetup",
     "title": "EgressLens: Show/hide client setup lines",
     "icon": "$(filter)"
+   },
+   {
+    "command": "egresslens.groupByCategory",
+    "title": "EgressLens: Group services by category",
+    "icon": "$(list-tree)"
    }
   ],
   "menus": {
    "view/title": [
+    {
+     "command": "egresslens.groupByCategory",
+     "when": "view == egresslens.services",
+     "group": "navigation@0"
+    },
     {
      "command": "egresslens.copyNotes",
      "when": "view == egresslens.services",
@@ -115,6 +125,10 @@
    "commandPalette": [
     {
      "command": "egresslens.toggleSetup",
+     "when": "false"
+    },
+    {
+     "command": "egresslens.groupByCategory",
      "when": "false"
     }
    ]
