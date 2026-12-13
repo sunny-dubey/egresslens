@@ -83,6 +83,8 @@ jobs:
         env: { OVSX_PAT: "${{ secrets.OVSX_PAT }}" }
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT not set; skipping Open VSX"; exit 0; fi
+          # first release: claim the namespace (fails harmlessly once it exists)
+          npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT" || echo "namespace already exists"
           for f in dist/*.vsix; do npx --yes ovsx publish "$f" -p "$OVSX_PAT"; done
       - uses: softprops/action-gh-release@v2
         with: { files: "dist/*.vsix" }
