@@ -14,7 +14,6 @@ core/                    Rust scanner
   tests/fixtures/        a small project with fake installed packages and known answers
 src/                     VS Code extension (TypeScript): views, overview page, inline labels, notes
   src/insight.ts         usage profiles, overlaps, the stack brief: facts for decisions, from the scan only
-  src/advisor.ts         the optional advisor: payload (no code, paths or keys), batching, parsing
 test/                    runs the extension inside VS Code against the fixtures
 ```
 
@@ -106,4 +105,5 @@ Press F5 in VS Code to try the extension on any folder.
 - **Newcomer first.** Every label should make sense to someone on their first day in the repo.
 - **Honest over clever.** If the destination is decided at runtime, say so; don't guess. Every finding says how it was recognised. Packages that couldn't be read are listed, not guessed.
 - **No lists of services.** Detection comes from code; names come from code and package metadata.
-- **Open source only.** No dependencies with source-available or commercial licences.
+- **Deterministic, no language models.** Every result comes from rules you can read and trace. The same input gives byte-identical output (`same_input_same_output` checks it). Never let output depend on hash-map iteration, directory listing order or timing: sort, and break ties by name.
+- **Open source only. No dependencies with source-available or commercial licences.

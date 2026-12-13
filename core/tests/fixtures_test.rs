@@ -44,3 +44,31 @@ fn fixtures_match_expected() {
     assert_eq!(got.trim(), expected.trim(), "\n--- got ---\n{got}\n");
     assert_eq!(unchecked, 0, "every fixture package is installed");
 }
+
+/// Strictly deterministic: two cold runs give byte-identical results (file order aside, which streams as threads finish).
+#[test]
+fn same_input_same_output() {
+    let bin = env!("CARGO_BIN_EXE_egresslens");
+    let run = |n: u32| {
+        let cache = std::env::temp_dir().join(format!("egresslens-det-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let out = Command::new(bin)
+            .args(["scan", "tests/fixtures/mixed"])
+            .env("GOMODCACHE", std::fs::canonicalize("tests/fixtures/gomodcache").unwrap())
+            .env("EGRESSLENS_CACHE", &cache)
+            .env_remove("VIRTUAL_ENV")
+            .output()
+            .expect("run egresslens");
+        let _ = std::fs::remove_dir_all(&cache);
+        let mut lines: Vec<String> = String::from_utf8(out.stdout).unwrap().lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|d| d["type"] != "done") // timings
+            .map(|d| d.to_string()).collect();
+        lines.sort();
+        lines
+    };
+    let first = run(1);
+    for n in 2..=4 {
+        assert_eq!(first, run(n), "run {n} differs from run 1");
+    }
+}

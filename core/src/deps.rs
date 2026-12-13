@@ -65,7 +65,8 @@ fn keywords_of(raw: &str, topics: &[&str]) -> Vec<String> {
 pub fn go_doc(dir: &Path) -> String {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path())
         .filter(|p| p.extension().map(|x| x == "go").unwrap_or(false) && !p.to_string_lossy().ends_with("_test.go")).collect()).unwrap_or_default();
-    files.sort_by_key(|p| if p.file_name().map(|n| n == "doc.go").unwrap_or(false) { 0 } else { 1 });
+    // doc.go first, then by name: directory listing order differs between filesystems
+    files.sort_by_key(|p| (p.file_name().map(|n| n != "doc.go").unwrap_or(true), p.clone()));
     for f in files.iter().take(400) {
         let Ok(t) = std::fs::read_to_string(f) else { continue };
         // the comment right above `package x`: a run of // lines or a /* */ block

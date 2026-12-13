@@ -12,3 +12,4 @@ tsconfig.json
 .gitignore
 .github/**
 media/icon.svg
+CLAUDE.md

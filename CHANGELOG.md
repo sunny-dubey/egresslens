@@ -1,12 +1,16 @@
 # Changelog
 
+## 0.2.1
+
+- **No language models anywhere.** The optional advisor is removed: EgressLens is strictly deterministic static analysis. The same code and packages always give the same result, and a test checks it.
+- Ties in package order are broken by name, and Go package docs are read in a fixed order, so the output never depends on hash or directory order.
+
 ## 0.2.0 (preview)
 
 - **Deciding about the stack**:
   - **Usage profiles**: the API calls each service is used for, the parts of the project that use it, and how deep it goes (*one place*, *contained*, *spread*).
   - **Possible overlaps** with evidence: the same destination reached two ways, a package built on another that's also used directly, look-alike SDKs, shared topics.
   - **Export stack brief**: everything above as Markdown.
-- **Advisor** (optional): asks a language model you choose for each service's role, alternatives and trade-offs. It works with any OpenAI-compatible endpoint; with a local Ollama nothing leaves the machine. Only a code-free summary is sent, and you can see it first. Requests are batched to fit small local models, and cut-off answers are recovered.
 - **Go**:
   - package descriptions come from package doc comments;
   - calls through declared result types of the file's own functions and methods are followed;
