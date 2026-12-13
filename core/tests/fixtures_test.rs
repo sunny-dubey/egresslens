@@ -24,7 +24,8 @@ fn fixtures_match_expected() {
         }
     }
     rows.sort();
-    let expected = std::fs::read_to_string("tests/fixtures/mixed.expected").unwrap();
+    // Git may check this file out with CRLF on Windows; the findings themselves are platform-independent
+    let expected = std::fs::read_to_string("tests/fixtures/mixed.expected").unwrap().replace("\r\n", "\n");
     let got = rows.join("\n");
     assert_eq!(got.trim(), expected.trim(), "\n--- got ---\n{got}\n");
 }
