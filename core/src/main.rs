@@ -127,11 +127,15 @@ fn walk(root: &Path, tests: bool) -> Vec<(String, Lang)> {
 fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
     const CONTAINERS: &[&str] = &["src", "lib", "python", "packages", "apps", "libs", "backend", "server", "services"];
     let mut local_roots = HashSet::new();
+    let mut local_names = HashSet::new();
     for (rel, lang) in files {
         if *lang != Lang::Python {
             continue;
         }
         let parts: Vec<&str> = rel.split('/').collect();
+        for p in &parts {
+            local_names.insert(p.trim_end_matches(".py").to_string());
+        }
         local_roots.insert(parts[0].trim_end_matches(".py").to_string());
         if parts.len() > 1 && CONTAINERS.contains(&parts[0]) {
             local_roots.insert(parts[1].trim_end_matches(".py").to_string());
@@ -158,7 +162,7 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
             }
         }
     }
-    Project { local_roots, go_modules }
+    Project { local_roots, go_modules, local_names }
 }
 
 /// Phase 1: imports without parsing.

@@ -1,8 +1,10 @@
 // EgressLens: what does this codebase talk to over the network, where, and what do I need to run it?
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CallSite, Model } from './model';
+import { enableFetch, installDependencies } from './actions';
+import { Model, ServiceGroup } from './model';
 import { onboardingNotes } from './notes';
+import { Overview } from './overview';
 import { findBinary, Scanner } from './scanner';
 import { EnvTree, Lenses, ServicesTree } from './views';
 
@@ -34,13 +36,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 	env.view = vscode.window.createTreeView('egresslens.env', { treeDataProvider: env, showCollapseAll: true });
 
 	const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-	status.command = 'workbench.view.extension.egresslens';
+	status.command = 'egresslens.overview';
 	model.onDidChange(() => {
-		const known = model.services().filter(g => g.known).length;
-		status.text = model.scanning ? '$(sync~spin) EgressLens' : `$(globe) ${known} service${known === 1 ? '' : 's'}`;
-		status.tooltip = 'External services this project talks to (EgressLens)';
+		const named = model.services().filter(g => g.named).length;
+		status.text = model.scanning ? '$(sync~spin) EgressLens' : `$(globe) ${named} destination${named === 1 ? '' : 's'}`;
+		status.tooltip = 'What this project talks to over the network: open the EgressLens overview';
 		status.show();
 	});
+	const overview = (service?: string) => Overview.show(model, root, folder.name, service);
+	const setFilter = (q: string) => {
+		model.filter = q;
+		void vscode.commands.executeCommand('setContext', 'egresslens.filtered', !!q);
+		services.refresh();
+	};
 
 	// which variables the project documents: only example/template files, never a real .env with secrets
 	const loadDocumented = async () => {
@@ -89,9 +97,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 			await vscode.window.showTextDocument(doc, { preview: true });
 			vscode.window.setStatusBarMessage('EgressLens: onboarding notes copied', 3000);
 		}),
-		vscode.commands.registerCommand('egresslens.explain', (c: CallSite) => {
-			vscode.window.showInformationMessage(`${c.service}: ${c.about}`, { detail: `${c.symbol} (${c.via})`, modal: false });
+		vscode.commands.registerCommand('egresslens.overview', () => overview()),
+		// from a CodeLens (a name) or the services view (a tree node)
+		vscode.commands.registerCommand('egresslens.showService', (arg?: string | { group?: ServiceGroup }) => {
+			const name = typeof arg === 'string' ? arg : arg?.group?.name;
+			overview(name);
 		}),
+		vscode.commands.registerCommand('egresslens.filter', async () => {
+			const q = await vscode.window.showInputBox({
+				prompt: 'Show only services whose name, kind, package or file contains…',
+				placeHolder: 'stripe, HTTP API, config, src/payments', value: model.filter,
+			});
+			if (q !== undefined) {
+				setFilter(q);
+			}
+		}),
+		vscode.commands.registerCommand('egresslens.clearFilter', () => setFilter('')),
+		vscode.commands.registerCommand('egresslens.installDependencies', () => installDependencies(root, model)),
+		vscode.commands.registerCommand('egresslens.fetchPackages', () => enableFetch()),
 		// keep results fresh as the newcomer edits: rescan only the saved file
 		vscode.workspace.onDidSaveTextDocument(doc => {
 			const rel = path.relative(root, doc.uri.fsPath);
@@ -100,14 +123,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 			}
 		}),
 		vscode.workspace.onDidChangeConfiguration(e => {
-			if (e.affectsConfiguration('egresslens.includeTests')) {
+			if (e.affectsConfiguration('egresslens.includeTests') || e.affectsConfiguration('egresslens.pythonSitePackages')) {
 				scanner.scanAll();
 			}
 		}),
 	);
 	const first = scanner.scanAll();
+	// the first time a project is opened, show what it talks to without being asked
+	const welcomed = 'egresslens.welcomed';
+	if (!context.workspaceState.get<boolean>(welcomed) && vscode.workspace.getConfiguration('egresslens').get<boolean>('openOverview', true)) {
+		void first.then(() => {
+			if (model.services().length || model.unchecked.length) {
+				void context.workspaceState.update(welcomed, true);
+				overview();
+			}
+		});
+	}
 	const api: TestApi = { model, scanner, services, env, notes: () => onboardingNotes(model, folder.name) };
-	void first;
 	return api;
 }
 

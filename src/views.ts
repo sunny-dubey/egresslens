@@ -1,26 +1,24 @@
 // Sidebar trees and inline labels, worded for someone who has never seen this codebase.
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CallSite, EnvVar, Located, Model, ServiceGroup, UNKNOWN, UNLISTED } from './model';
+import { CATEGORY_ORDER, CATEGORY_TEXT, CallSite, CONFIG, EnvVar, HTTP, INTERNAL, Located, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
 
-const CATEGORY_ICONS: Record<string, string> = {
-	'payments': 'credit-card', 'AI / LLM': 'sparkle', 'vector database': 'database', 'database': 'database',
-	'cache / queue': 'layers', 'search': 'search', 'storage': 'archive', 'cloud': 'cloud', 'email': 'mail',
-	'messaging': 'comment-discussion', 'auth': 'key', 'monitoring': 'pulse', 'analytics': 'graph',
-	'marketing': 'megaphone', 'developer platform': 'github', 'commerce': 'tag', 'productivity': 'notebook',
-	'web data': 'globe', 'social': 'person', 'HTTP API': 'globe', 'internal service': 'server', 'network client': 'question',
-	[UNLISTED]: 'package',
+export const CATEGORY_ICONS: Record<string, string> = {
+	[PACKAGE]: 'package', [HTTP]: 'globe', [INTERNAL]: 'server', [CONFIG]: 'settings', [RUNTIME]: 'question',
 };
 
-const VIA_TEXT: Record<string, string> = {
-	'package': 'recognised from the library it uses',
-	'client argument': 'recognised from the client it creates',
-	'URL argument': 'recognised from the URL it calls',
-	'request object': 'recognised from the URL of the request it sends',
-	'URL in function': 'probably: a URL for it appears in the same function',
-	'URL literal': 'a URL for this service appears here; the call itself goes through other code',
-	'unknown destination': 'the address is built at runtime (config, arguments), so the service is unknown',
-	'dependency scan': 'this package is not in the catalog; EgressLens read its installed source and found it makes network calls',
+export const CATEGORY_TITLES: Record<string, string> = {
+	[PACKAGE]: 'Packages that talk to the network', [HTTP]: 'Web addresses in the code', [INTERNAL]: 'Internal services',
+	[CONFIG]: 'Addresses from configuration', [RUNTIME]: 'Addresses decided at runtime',
+};
+
+export const VIA_TEXT: Record<string, string> = {
+	'package': 'this package reaches the network: EgressLens followed its installed source down to the built-in network calls',
+	'URL argument': 'the URL is right there in the call',
+	'request object': 'the URL is in the request object this call sends',
+	'URL in function': 'probably: the only URL in the same function',
+	'configuration': 'the address comes from configuration passed into the call',
+	'built-in network call': 'a built-in network function; the address is built at runtime',
 };
 
 function openAt(root: string, file: string, line: number, col = 0): vscode.Command {
@@ -30,12 +28,16 @@ function openAt(root: string, file: string, line: number, col = 0): vscode.Comma
 	};
 }
 
-// ------------------------------------------------------------------ external services
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// ------------------------------------------------------------------ what it talks to
 type SNode =
 	| { type: 'category'; name: string; groups: ServiceGroup[] }
 	| { type: 'service'; group: ServiceGroup }
 	| { type: 'file'; group: ServiceGroup; file: string; sites: Located<CallSite>[] }
-	| { type: 'site'; site: Located<CallSite> };
+	| { type: 'site'; site: Located<CallSite> }
+	| { type: 'unchecked' }
+	| { type: 'uncheckedPkg'; name: string; calls: number };
 
 export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 	private readonly changed = new vscode.EventEmitter<void>();
@@ -48,32 +50,35 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 		model.onDidChange(() => this.refresh());
 	}
 
+	groups(): ServiceGroup[] {
+		return this.model.services(this.showSetup, this.model.filter);
+	}
+
 	refresh(): void {
 		this.changed.fire();
 		if (!this.view) {
 			return;
 		}
-		const groups = this.model.services(this.showSetup);
-		const known = groups.filter(g => g.known);
-		const unknown = groups.find(g => g.name === UNKNOWN);
-		if (this.model.scanning && groups.length === 0) {
+		const all = this.model.services(this.showSetup);
+		const named = all.filter(g => g.named);
+		const other = all.length - named.length;
+		if (this.model.scanning && all.length === 0) {
 			this.view.message = 'Scanning for network calls…';
-		} else if (groups.length === 0) {
-			this.view.message = 'No outbound network calls found in this project.';
+		} else if (all.length === 0) {
+			this.view.message = this.model.unchecked.length
+				? 'No network calls found yet: some packages are not installed, so they could not be checked (see below).'
+				: 'No outbound network calls found in this project.';
 		} else {
-			const hosts = groups.filter(g => !g.known && g.name !== UNKNOWN).length;
-			const parts = [`This project talks to ${known.length} external service${known.length === 1 ? '' : 's'}`];
-			if (hosts) {
-				parts.push(`${hosts} other HTTP host${hosts === 1 ? '' : 's'}`);
+			let msg = `This project talks to ${plural(named.length, 'named destination')}`;
+			if (other) {
+				msg += `, plus ${other} whose address comes from configuration or is built at runtime`;
 			}
-			let msg = parts.join(' and ') + '.';
-			if (unknown) {
-				msg += ` ${unknown.sites.length} more call${unknown.sites.length === 1 ? '' : 's'} go to addresses decided at runtime.`;
+			msg += '.';
+			if (this.model.unchecked.length) {
+				msg += ` ${plural(this.model.unchecked.length, 'package')} could not be checked.`;
 			}
-			const unchecked = this.model.unchecked;
-			if (unchecked.length) {
-				const names = unchecked.slice(0, 3).map(u => u.name).join(', ');
-				msg += ` ${unchecked.length} package${unchecked.length === 1 ? '' : 's'} couldn't be checked because ${unchecked.length === 1 ? "it isn't" : "they aren't"} installed (${names}${unchecked.length > 3 ? ', …' : ''}).`;
+			if (this.model.filter) {
+				msg = `Filter "${this.model.filter}": ${this.groups().length} of ${all.length} shown. ` + msg;
 			}
 			this.view.message = (this.model.scanning ? 'Scanning… ' : '') + msg;
 		}
@@ -82,15 +87,23 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 
 	getChildren(n?: SNode): SNode[] {
 		if (!n) {
-			const groups = this.model.services(this.showSetup);
+			const groups = this.groups();
+			const out: SNode[] = [];
 			if (this.byCategory) {
 				const cats = new Map<string, ServiceGroup[]>();
 				for (const g of groups) {
 					cats.set(g.category, [...(cats.get(g.category) ?? []), g]);
 				}
-				return [...cats.entries()].map(([name, gs]) => ({ type: 'category', name, groups: gs }));
+				const order = (c: string) => (CATEGORY_ORDER.indexOf(c) + CATEGORY_ORDER.length + 1) % (CATEGORY_ORDER.length + 1);
+				out.push(...[...cats.entries()].sort(([a], [b]) => order(a) - order(b))
+					.map(([name, gs]): SNode => ({ type: 'category', name, groups: gs })));
+			} else {
+				out.push(...groups.map((group): SNode => ({ type: 'service', group })));
 			}
-			return groups.map(group => ({ type: 'service', group }));
+			if (this.model.unchecked.length && !this.model.filter) {
+				out.push({ type: 'unchecked' });
+			}
+			return out;
 		}
 		if (n.type === 'category') {
 			return n.groups.map(group => ({ type: 'service', group }));
@@ -105,26 +118,38 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 		if (n.type === 'file') {
 			return n.sites.map(site => ({ type: 'site', site }));
 		}
+		if (n.type === 'unchecked') {
+			return this.model.unchecked.map(u => ({ type: 'uncheckedPkg', name: u.name, calls: u.calls }));
+		}
 		return [];
 	}
 
 	getTreeItem(n: SNode): vscode.TreeItem {
 		if (n.type === 'category') {
-			const item = new vscode.TreeItem(n.name, vscode.TreeItemCollapsibleState.Expanded);
-			item.description = n.groups.map(g => g.name).join(', ');
+			const item = new vscode.TreeItem(CATEGORY_TITLES[n.name] ?? n.name, vscode.TreeItemCollapsibleState.Expanded);
+			item.description = `${n.groups.length}`;
 			item.iconPath = new vscode.ThemeIcon(CATEGORY_ICONS[n.name] ?? 'plug');
+			item.tooltip = CATEGORY_TEXT[n.name];
 			return item;
 		}
 		if (n.type === 'service') {
 			const g = n.group;
-			const files = `${g.files.length} file${g.files.length === 1 ? '' : 's'}`;
+			const files = plural(g.files.length, 'file');
 			const item = new vscode.TreeItem(g.name, vscode.TreeItemCollapsibleState.Collapsed);
+			const kind = this.byCategory ? '' : `${g.category} · `;
 			// "0 calls" reads like an error: say what was actually found
-			item.description = g.calls > 0
-				? `${this.byCategory ? '' : g.category + ' · '}${g.calls} call${g.calls === 1 ? '' : 's'} in ${files}`
-				: `${this.byCategory ? '' : g.category + ' · '}set up or mentioned in ${files}`;
+			item.description = g.calls > 0 ? `${kind}${plural(g.calls, 'call')} in ${files}` : `${kind}set up in ${files}`;
 			item.iconPath = new vscode.ThemeIcon(CATEGORY_ICONS[g.category] ?? 'plug');
-			item.tooltip = new vscode.MarkdownString(`**${g.name}**: ${g.about}\n\n${g.files.length} file(s), ${g.sites.length} place(s) in the code.`);
+			const tip = new vscode.MarkdownString(`**${g.name}** · ${g.category}\n\n${g.about}\n\n`);
+			if (g.hosts.length) {
+				tip.appendMarkdown(`Connects to ${g.hosts.map(h => `\`${h}\``).join(', ')}\n\n`);
+			}
+			if (g.homepage) {
+				tip.appendMarkdown(`[${g.homepage}](${g.homepage})\n\n`);
+			}
+			tip.appendMarkdown(`${files}, ${plural(g.sites.length, 'place')} in the code. Right-click for its page.`);
+			item.tooltip = tip;
+			item.contextValue = 'service';
 			return item;
 		}
 		if (n.type === 'file') {
@@ -134,14 +159,32 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 			item.iconPath = vscode.ThemeIcon.File;
 			return item;
 		}
+		if (n.type === 'unchecked') {
+			const u = this.model.unchecked;
+			const item = new vscode.TreeItem(`Not checked: ${plural(u.length, 'package')}`, vscode.TreeItemCollapsibleState.Collapsed);
+			item.description = 'not installed';
+			item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground'));
+			item.tooltip = new vscode.MarkdownString('These packages are imported but their source is not on disk, so EgressLens could not '
+				+ 'tell whether they talk to the network.\n\nInstall the dependencies, or let EgressLens download the source to read it '
+				+ '(nothing is installed or run). Right-click for both.');
+			item.contextValue = 'unchecked';
+			return item;
+		}
+		if (n.type === 'uncheckedPkg') {
+			const item = new vscode.TreeItem(n.name);
+			item.description = `used in ${plural(n.calls, 'place')}`;
+			item.iconPath = new vscode.ThemeIcon('package');
+			item.contextValue = 'unchecked';
+			return item;
+		}
 		const { file, item: c } = n.site;
-		const short = c.symbol.startsWith('<url') ? c.symbol.slice(5, -1) : c.symbol.split(/[./]/).slice(-2).join('.');
+		const short = c.symbol.split(/[./]/).slice(-2).join('.');
 		const item = new vscode.TreeItem(short);
 		const where = c.function === '<module>' ? 'module level' : `in ${c.function}`;
 		item.description = `line ${c.line} · ${where}`;
-		item.iconPath = new vscode.ThemeIcon(c.kind === 'call' ? 'arrow-right' : c.kind === 'client setup' ? 'gear' : 'link');
+		item.iconPath = new vscode.ThemeIcon(c.kind === 'call' ? 'arrow-right' : 'gear');
 		item.tooltip = new vscode.MarkdownString(
-			`**${c.kind === 'call' ? 'Calls' : c.kind === 'client setup' ? 'Sets up a client for' : 'Refers to'} ${c.service}**\n\n` +
+			`**${c.kind === 'call' ? 'Talks to' : 'Sets up a client for'} ${c.service}**\n\n` +
 			`\`${c.symbol}\` at ${file}:${c.line}\n\n_${VIA_TEXT[c.via] ?? c.via}_`);
 		item.command = openAt(this.root, file, c.line, c.col);
 		return item;
@@ -176,7 +219,7 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 			const keys = vars.filter(v => v.service).length;
 			const required = vars.filter(v => v.required).length;
 			const undocumented = vars.filter(v => v.documented === false && v.required).length;
-			let msg = `${keys} key${keys === 1 ? '' : 's'} for external services; ${required} of ${vars.length} variables have no default in the code.`;
+			let msg = `${plural(keys, 'setting')} for what the code talks to; ${required} of ${vars.length} variables have no default in the code.`;
 			if (model.documented && undocumented) {
 				msg += ` ${undocumented} of those aren't in .env.example.`;
 			} else if (!model.documented) {
@@ -251,7 +294,7 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 			if (v.documented !== undefined) {
 				tip.appendMarkdown(v.documented ? 'Listed in .env.example.' : 'Not listed in .env.example: ask a maintainer or read the code.');
 			}
-			tip.appendMarkdown(`\n\nRead in ${v.reads.length} place${v.reads.length === 1 ? '' : 's'}.`);
+			tip.appendMarkdown(`\n\nRead in ${plural(v.reads.length, 'place')}.`);
 			item.tooltip = tip;
 			return item;
 		}
@@ -284,9 +327,12 @@ export class Lenses implements vscode.CodeLensProvider {
 		}
 		return f.calls.map(c => {
 			const range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
-			const verb = c.kind === 'call' ? '→' : c.kind === 'client setup' ? '⚙ client for' : '🔗';
-			const title = c.service === UNKNOWN ? '→ network call (address decided at runtime)' : `${verb} ${c.service} · ${c.category}`;
-			return new vscode.CodeLens(range, { title, command: 'egresslens.explain', arguments: [c] });
+			const verb = c.kind === 'call' ? '→' : '⚙ client for';
+			const title = c.category === RUNTIME ? '→ network call (address decided at runtime)'
+				: c.category === CONFIG ? `→ address from ${c.service}${c.package ? ` · via ${c.package}` : ''}`
+					: `${verb} ${c.service}${c.category === PACKAGE ? '' : ` · ${c.category}`}`;
+			return new vscode.CodeLens(range, { title, command: 'egresslens.showService', arguments: [c.service] });
 		});
 	}
 }
+

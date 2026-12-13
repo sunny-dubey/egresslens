@@ -55,6 +55,9 @@ pub struct FileResult {
 pub struct Project {
     pub local_roots: HashSet<String>,
     pub go_modules: Vec<String>,
+    /// every Python module and package name in the project, wherever it is: scripts that put their own folder on
+    /// sys.path import siblings absolutely (`import common`)
+    pub local_names: HashSet<String>,
 }
 
 impl Project {
@@ -164,6 +167,9 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
                     out.push(site);
                 }
                 Verdict::Unchecked => {
+                    if lang == Lang::Python && ctx.project.local_names.contains(spec.split('.').next().unwrap_or("")) {
+                        continue; // not installed because it's the project's own module
+                    }
                     *ctx.unchecked.entry(graph::package_of(lang, &spec)).or_default() += 1;
                 }
                 Verdict::NotNet => {}

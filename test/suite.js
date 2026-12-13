@@ -1,8 +1,9 @@
-// Runs inside VS Code: checks what a newcomer would see in the EgressLens sidebar for the fixture project.
+// Runs inside VS Code: checks what a newcomer would see from EgressLens for the fixture project. Every package
+// the fixture uses is a small fake installed next to it, so these answers come from reading package source.
 const assert = require('assert');
 const vscode = require('vscode');
 
-async function waitFor(cond, ms = 20000) {
+async function waitFor(cond, ms = 30000) {
 	const t = Date.now();
 	while (!cond()) {
 		if (Date.now() - t > ms) throw new Error('timed out');
@@ -15,45 +16,46 @@ exports.run = async function () {
 	const api = await ext.activate();
 	await waitFor(() => !api.model.scanning && api.model.stats);
 
-	// 1. the External services view
-	const top = api.services.getChildren().map(n => api.services.getTreeItem(n));
-	const labels = top.map(i => i.label);
+	// 1. What it talks to: packages by their own names, hosts from URLs, config names
+	const top = () => api.services.getChildren().filter(n => n.group);
+	const labels = top().map(n => api.services.getTreeItem(n).label);
 	console.log('services:', labels.join(' | '));
-	for (const s of ['Stripe', 'AWS S3', 'OpenAI', 'Razorpay', 'Twilio', 'Resend', 'AWS SQS', 'Slack']) {
-		assert.ok(labels.includes(s), `missing service ${s}`);
+	for (const s of ['stripe', 'openai', 'httpx', 'boto3', '@aws-sdk/client-s3', 'resend', 'acmepay', 'mathy', '@acme/weather-sdk',
+		'api.razorpay.com', 'api.openai.com', 'api.twilio.com', 'aws/aws-sdk-go-v2/service/sqs', 'stripe/stripe-go', 'API_BASE']) {
+		assert.ok(labels.includes(s), `missing ${s}`);
 	}
-	assert.strictEqual(labels[labels.length - 1], 'HTTP / network (destination not in code)', 'unknown destinations come last');
+	assert.strictEqual(labels[labels.length - 1], 'API_BASE', 'addresses from configuration come after named destinations');
 	console.log('message:', api.services.view.message);
-	assert.match(api.services.view.message, /talks to \d+ external services/);
+	assert.match(api.services.view.message, /talks to \d+ named destinations/);
 
-	// 1b. packages the catalog doesn't know, found by scanning their installed source
-	for (const s of ['acmepay', 'mathy', '@acme/weather-sdk']) {
-		assert.ok(labels.includes(s), `dependency scan should surface ${s}`);
-	}
-	const mathy = api.services.getChildren().find(n => n.group && n.group.name === 'mathy');
-	const mathySites = api.services.getChildren(api.services.getChildren(mathy)[0]);
-	assert.strictEqual(mathySites.length, 1, 'only mathy.fetch_table is a network call, not mathy.add');
-	const acme = api.services.getTreeItem(api.services.getChildren().find(n => n.group && n.group.name === 'acmepay'));
-	console.log('acmepay:', acme.description, '|', acme.tooltip.value.split('\n')[0]);
-	assert.match(acme.tooltip.value, /makes network calls via requests/);
+	// only the function that downloads is a network call, not mathy.add
+	const mathy = top().find(n => n.group.name === 'mathy');
+	assert.strictEqual(api.services.getChildren(api.services.getChildren(mathy)[0]).length, 1, 'only mathy.fetch_table');
+	// a package's description comes from its metadata, or says what it reaches the network through
+	const acme = api.services.getTreeItem(top().find(n => n.group.name === 'acmepay'));
+	console.log('acmepay:', acme.description, '|', acme.tooltip.value.split('\n')[2]);
+	assert.match(acme.tooltip.value, /network calls via requests/);
+	const stripeItem = api.services.getTreeItem(top().find(n => n.group.name === 'stripe'));
+	assert.match(stripeItem.tooltip.value, /Stripe API/, 'summary from the package metadata');
+	assert.match(stripeItem.tooltip.value, /api\.stripe\.com/, 'hosts from the package source');
 
 	// 2. drilling into a service lands on the exact line
-	const stripe = api.services.getChildren().find(n => n.group && n.group.name === 'Stripe');
-	const files = api.services.getChildren(stripe);
-	const sites = api.services.getChildren(files[0]).map(n => api.services.getTreeItem(n));
+	const stripe = top().find(n => n.group.name === 'stripe');
+	const sites = api.services.getChildren(api.services.getChildren(stripe)[0]).map(n => api.services.getTreeItem(n));
 	assert.ok(sites[0].command && sites[0].command.command === 'vscode.open', 'call sites open the file');
 
-	// 3. Needed to run locally: keys under their service, required vs default, documented in .env.example
+	// 3. Needed to run locally: keys under what they configure, required vs default, documented in .env.example
 	const groups = api.env.getChildren();
 	const byName = Object.fromEntries(groups.map(n => [n.name, n.vars]));
 	console.log('env:', JSON.stringify(Object.fromEntries(groups.map(n => [n.name, n.vars.map(v =>
 		`${v.name}${v.required ? '' : ' (default)'}${v.documented === false ? ' (undocumented)' : ''}`)]))));
 	const names = g => (byName[g] || []).map(v => v.name);
-	assert.ok(names('Stripe').includes('STRIPE_SECRET_KEY'), 'STRIPE_SECRET_KEY under Stripe (named after it)');
-	assert.ok(names('AWS S3').includes('VITE_REGION'), 'VITE_REGION under AWS S3 (passed to its client)');
-	assert.ok(names('AWS S3').includes('BUCKET'), 'BUCKET under AWS S3 (passed to its client)');
+	assert.ok(names('stripe').includes('STRIPE_SECRET_KEY'), 'STRIPE_SECRET_KEY under stripe');
+	assert.ok(names('@aws-sdk/client-s3').includes('VITE_REGION'), 'VITE_REGION passed to the S3 client');
+	assert.ok(names('boto3').includes('BUCKET'), 'BUCKET passed to the boto3 call');
+	assert.ok(names('acmepay').includes('ACMEPAY_KEY'), 'ACMEPAY_KEY passed to acmepay');
+	assert.ok(names('resend').includes('RESEND_API_KEY'), 'RESEND_API_KEY named after resend');
 	assert.ok(names('Other settings with a default').includes('LOG_LEVEL'), 'LOG_LEVEL is optional');
-	assert.ok(names('acmepay').includes('ACMEPAY_KEY'), 'ACMEPAY_KEY under acmepay (passed to its client)');
 	const all = groups.flatMap(n => n.vars);
 	const v = name => all.find(x => x.name === name);
 	assert.strictEqual(v('STRIPE_SECRET_KEY').documented, true);
@@ -62,29 +64,34 @@ exports.run = async function () {
 	assert.strictEqual(v('LOG_LEVEL').required, false);
 	console.log('env message:', api.env.view.message);
 
-	// a service that is only mentioned is described as such, not as "0 calls"
-	const slack = api.services.getChildren().find(n => n.group && n.group.name === 'Slack');
-	const slackDesc = api.services.getTreeItem(slack).description;
-	console.log('slack:', slackDesc);
-	assert.match(slackDesc, /set up or mentioned in 1 file/);
-
-	// category grouping
+	// 4. grouping by kind, and the filter
 	api.services.byCategory = true;
 	const cats = api.services.getChildren().map(n => n.name);
-	console.log('categories:', cats.join(' | '));
-	assert.ok(cats.includes('payments') && cats.includes('AI / LLM'));
+	console.log('kinds:', cats.join(' | '));
+	assert.deepStrictEqual(cats.slice(0, 3), ['package', 'HTTP API', 'address from config']);
 	api.services.byCategory = false;
+	api.model.filter = 'stripe';
+	const filtered = top().map(n => n.group.name);
+	console.log('filter stripe:', filtered.join(' | '));
+	assert.ok(filtered.length >= 2 && filtered.every(n => n.includes('stripe')));
+	api.model.filter = '';
 
-	// 4. inline labels on an open file
+	// 5. inline labels on an open file
 	const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'py/billing.py'));
 	const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri);
 	const titles = lenses.map(l => l.command && l.command.title);
 	console.log('codelens:', titles.join(' | '));
-	assert.ok(titles.some(t => t === '→ Stripe · payments'));
+	assert.ok(titles.includes('→ stripe'));
+	assert.ok(titles.includes('→ api.razorpay.com · HTTP API'));
 
-	// 5. onboarding notes
+	// 6. the overview and a service page open without errors
+	await vscode.commands.executeCommand('egresslens.overview');
+	await vscode.commands.executeCommand('egresslens.showService', 'stripe');
+
+	// 7. onboarding notes
 	const md = api.notes();
-	assert.match(md, /\| \*\*Stripe\*\* \|/);
+	assert.match(md, /\| \*\*stripe\*\* \(package\) \|/);
+	assert.match(md, /## Addresses from configuration/);
 	assert.match(md, /## Needed to run locally/);
 	console.log('ALL EGRESSLENS INTEGRATION CHECKS PASSED');
 };
