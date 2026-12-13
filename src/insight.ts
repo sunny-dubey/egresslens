@@ -153,7 +153,9 @@ export function overlaps(model: Model): Overlap[] {
 			continue;
 		}
 		for (const p of pkgs) {
-			if (p.hosts.includes(g.name) && !g.packages.includes(p.name)) {
+			// the address must be on the package's own site (one of its main hosts'), not one it merely mentions
+			const own = new Set(p.hosts.filter(h => !NOISE_HOSTS.test(h)).slice(0, 3).map(siteOf));
+			if (p.hosts.includes(g.name) && own.has(siteOf(g.name)) && !g.packages.includes(p.name)) {
 				const real = g.packages.filter(x => model.package(x));
 				const builtin = g.packages.length > real.length ? ['the built-in HTTP client'] : [];
 				const through = g.packages.length ? ` through ${[...real, ...builtin].join(' and ')}` : '';
@@ -171,7 +173,7 @@ export function overlaps(model: Model): Overlap[] {
 		}
 	}
 	// and a package the code itself uses to call URLs is a general client (httpx, axios, net/http wrappers)
-	const transports = new Set(model.services().filter(g => g.category !== PACKAGE).flatMap(g => g.packages));
+	const transports = model.transports();
 	const plumbing = (p: PackageInfo) => transports.has(p.name) || (dependents.get(norm(p.name, p.ecosystem)) ?? 0) >= 2
 		|| (p.keywords ?? []).some(k => k.includes('www/http'));
 
@@ -285,4 +287,126 @@ export function brief(model: Model, project: string): string {
 		lines.push('## Not checked', '', `Imported but not installed, so not checked: ${s.unchecked.join(', ')}.`, '');
 	}
 	return lines.join('\n');
+}
+
+/** A group of things the project talks to that belong together, and why. */
+export interface Cluster {
+	/** stable id: the sorted member names */
+	id: string;
+	name: string;
+	/** how it was found, for a newcomer: "same domain", "mongodb", … */
+	why: string;
+	members: string[];
+	calls: number;
+}
+
+/**
+ * The company or site an address belongs to: api.stripe.com -> stripe.com, a.b.co.uk -> b.co.uk. A two-letter
+ * country code with a generic second level (co, com, org, net, gov, ac, edu) keeps three labels.
+ */
+export function siteOf(host: string): string {
+	if (/^\d+(\.\d+){3}$/.test(host)) {
+		return host;
+	}
+	const labels = host.split('.');
+	const n = labels.length >= 3 && labels[labels.length - 1].length === 2 && ['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'].includes(labels[labels.length - 2]) ? 3 : 2;
+	return labels.slice(-n).join('.');
+}
+
+/**
+ * Clusters of named destinations, deterministically, from evidence only: overlaps (same destination, built on,
+ * look-alike, same topic) and addresses on the same site. Every input is sorted, so the same scan gives the same clusters.
+ */
+export function clusters(model: Model): Cluster[] {
+	const groups = model.services().filter(g => g.named && g.sites.length).sort((a, b) => a.name.localeCompare(b.name));
+	const names = groups.map(g => g.name);
+	const parent = new Map(names.map(n => [n, n]));
+	const find = (x: string): string => {
+		while (parent.get(x) !== x) {
+			x = parent.get(x)!;
+		}
+		return x;
+	};
+	const union = (a: string, b: string) => {
+		const [ra, rb] = [find(a), find(b)].sort();
+		if (ra !== rb) {
+			parent.set(rb, ra);
+		}
+	};
+	const ov = overlaps(model).filter(o => o.members.every(m => parent.has(m)));
+	for (const o of ov) {
+		union(o.members[0], o.members[1]);
+	}
+	// web addresses on one site: generativelanguage.googleapis.com and oauth2.googleapis.com
+	const bySite = new Map<string, string[]>();
+	for (const g of groups.filter(g => g.category === HTTP || g.category === INTERNAL)) {
+		const site = siteOf(g.name);
+		bySite.set(site, [...(bySite.get(site) ?? []), g.name]);
+	}
+	for (const hosts of bySite.values()) {
+		hosts.slice(1).forEach(h => union(hosts[0], h));
+	}
+	const sets = new Map<string, string[]>();
+	for (const n of names) {
+		const r = find(n);
+		sets.set(r, [...(sets.get(r) ?? []), n]);
+	}
+	const calls = new Map(groups.map(g => [g.name, g.calls + g.sites.length]));
+	const out: Cluster[] = [];
+	for (const members of sets.values()) {
+		if (members.length < 2) {
+			continue;
+		}
+		members.sort();
+		const inside = ov.filter(o => o.members.every(m => members.includes(m)));
+		const hosts = members.filter(m => groups.find(g => g.name === m && (g.category === HTTP || g.category === INTERNAL)));
+		const sites = [...new Set(hosts.map(siteOf))];
+		const kw = new Map<string, number>();
+		for (const m of members) {
+			for (const k of new Set(model.package(m)?.keywords ?? [])) {
+				kw.set(k, (kw.get(k) ?? 0) + 1);
+			}
+		}
+		// a shared keyword the packages' own descriptions also use names the cluster best ("mongodb" over "bson")
+		const described = (k: string) => members.filter(m => (model.package(m)?.summary ?? '').toLowerCase().includes(k)).length;
+		const sharedKw = [...kw.entries()].filter(([k, c]) => c >= 2 && !members.some(m => m.toLowerCase() === k))
+			.sort((a, b) => b[1] - a[1] || described(b[0]) - described(a[0]) || a[0].localeCompare(b[0]));
+		const base = inside.filter(o => o.kind === 'built on').map(o => o.members[1]).sort()[0];
+		let name: string;
+		let why: string;
+		if (sites.length === 1 && hosts.length === members.length) {
+			[name, why] = [sites[0], 'addresses on the same site'];
+		} else if (sharedKw.length) {
+			[name, why] = [sharedKw[0][0], `packages that describe themselves as ${sharedKw.slice(0, 3).map(k => k[0]).join(', ')}`];
+		} else if (sites.length === 1 && !base) {
+			[name, why] = [sites[0], 'packages and the addresses they talk to'];
+		} else {
+			// named after the member used most: "openai and related"
+			const top = [...members].sort((a, b) => (calls.get(b) ?? 0) - (calls.get(a) ?? 0) || a.localeCompare(b))[0];
+			const kinds = [...new Set(inside.map(o => o.kind))].sort();
+			[name, why] = [`${top} and related`, kinds.length ? kinds.join(', ') : 'addresses on the same site'];
+		}
+		out.push({ id: members.join('|'), name, why, members, calls: members.reduce((n, m) => n + (calls.get(m) ?? 0), 0) });
+	}
+	return out.sort((a, b) => b.calls - a.calls || a.id.localeCompare(b.id));
+}
+
+/** Which parts of the project use what: area -> service -> calls (client setups count too). */
+export function areaLinks(model: Model): Map<string, Map<string, { calls: number; setup: number }>> {
+	const out = new Map<string, Map<string, { calls: number; setup: number }>>();
+	for (const g of model.services()) {
+		for (const s of g.sites) {
+			const a = areaOf(s.file);
+			const m = out.get(a) ?? new Map<string, { calls: number; setup: number }>();
+			const e = m.get(g.name) ?? { calls: 0, setup: 0 };
+			if (s.item.kind === 'call') {
+				e.calls++;
+			} else {
+				e.setup++;
+			}
+			m.set(g.name, e);
+			out.set(a, m);
+		}
+	}
+	return out;
 }

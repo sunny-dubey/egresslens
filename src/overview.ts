@@ -1,22 +1,26 @@
 // The overview page: everything a newcomer asks first, on one screen, and a page per service.
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { Overlap, overlaps, usage } from './insight';
-import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, EnvVar, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
+import { areaLinks, clusters, Overlap, overlaps, usage } from './insight';
+import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
 import { CATEGORY_TITLES, VIA_TEXT } from './views';
 
-const COLORS: Record<string, string> = {
-	[PACKAGE]: 'var(--vscode-charts-blue)', [HTTP]: 'var(--vscode-charts-green)', [INTERNAL]: 'var(--vscode-charts-purple)',
-	[CONFIG]: 'var(--vscode-charts-orange)', [RUNTIME]: 'var(--vscode-descriptionForeground)',
-};
+// colour classes, not inline style attributes: the page's Content Security Policy blocks those
+const COLORS: Record<string, string> = { [PACKAGE]: 'c-pkg', [HTTP]: 'c-http', [INTERNAL]: 'c-int', [CONFIG]: 'c-cfg', [RUNTIME]: 'c-rt' };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!));
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const plural = (n: number, w: string, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+
+/** one Cytoscape element: a node (with its computed position) or an edge */
+interface El { data: Record<string, string | number | boolean>; position?: { x: number; y: number } }
 
 export class Overview {
 	private static current: Overview | undefined;
 	private service: string | undefined;
 	private pending = false;
+
+	/** set once at activation: where the bundled map library lives */
+	static extensionUri: vscode.Uri | undefined;
 
 	static show(model: Model, root: string, project: string, service?: string): void {
 		if (Overview.current) {
@@ -26,7 +30,8 @@ export class Overview {
 			return;
 		}
 		const panel = vscode.window.createWebviewPanel('egresslens.overview', 'EgressLens', vscode.ViewColumn.Active,
-			{ enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [] });
+			{ enableScripts: true, retainContextWhenHidden: false,
+				localResourceRoots: Overview.extensionUri ? [vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor')] : [] });
 		Overview.current = new Overview(panel, model, root, project, service);
 	}
 
@@ -74,10 +79,13 @@ export class Overview {
 		this.panel.title = g ? `EgressLens: ${g.name}` : `EgressLens: ${this.project}`;
 		const body = g ? this.servicePage(g) : this.home(groups);
 		const nonce = [...Array(24)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
-		this.panel.webview.html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+		const web = this.panel.webview;
+		// the map library is bundled with the extension (media/vendor), never fetched
+		const lib = Overview.extensionUri && !g ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor', 'cytoscape.min.js')) : undefined;
+		web.html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${web.cspSource};">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">${CSS}</style></head>
-<body>${body}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+<body>${body}${lib ? `<script nonce="${nonce}" src="${lib.toString()}"></script>` : ''}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
 	}
 
 	// ------------------------------------------------------------------ home
@@ -85,7 +93,7 @@ export class Overview {
 		const m = this.model;
 		const named = groups.filter(x => x.named);
 		const env = m.envVars();
-		const keys = env.filter(v => v.required);
+		const keys = env.filter(mustSet);
 		const out: string[] = [];
 		out.push(`<header><h1>What <span class="proj">${esc(this.project)}</span> talks to</h1>`);
 		if (m.scanning && !groups.length) {
@@ -95,7 +103,7 @@ export class Overview {
 		const runtime = groups.filter(x => !x.named);
 		out.push(`<p class="lede">${groups.length ? `${plural(named.length, 'named destination')}` : 'No outbound network calls found'}`
 			+ `${runtime.length ? `, plus ${runtime.length} whose address comes from configuration or is decided at runtime` : ''}.`
-			+ ` ${keys.length ? `${plural(keys.length, 'setting')} must be set to run everything.` : ''}</p>`);
+			+ ` ${keys.length ? `${plural(keys.length, 'key or address', 'keys and addresses')} must be set to run everything.` : ''}</p>`);
 		out.push('<div class="actions">'
 			+ '<button data-cmd="notes">Copy onboarding notes</button>'
 			+ '<button class="secondary" data-cmd="brief">Export stack brief</button>'
@@ -109,8 +117,8 @@ export class Overview {
 			out.push(this.uncheckedBox());
 		}
 		if (groups.length) {
-			out.push('<section><h2>Map</h2><p class="hint">Your project in the middle; everything it talks to around it. '
-				+ 'Bigger means more calls. Click one for its page.</p>');
+			out.push('<section><h2>Map</h2><p class="hint">Your code on the left, what it talks to on the right. Boxes group things that '
+				+ 'belong together. Scroll to zoom, drag to move; click a box to zoom onto it, click anything to see what it\'s connected to.</p>');
 			out.push(this.map(groups));
 			out.push(this.legend(groups));
 			out.push('</section>');
@@ -148,49 +156,112 @@ export class Overview {
 <p class="hint">Installing types the usual command into a terminal for you to run. Downloading only reads the packages; nothing is installed or run.</p></section>`;
 	}
 
+	/**
+	 * The map as a graph: parts of the project on the left, what they talk to on the right, grouped into clusters.
+	 * Positions are computed here, deterministically, so the same project always draws the same map.
+	 */
 	private map(groups: ServiceGroup[]): string {
-		const shown = groups.slice(0, 24);
-		const W = 900, H = 470, cx = W / 2, cy = H / 2;
-		const max = Math.max(...shown.map(x => x.calls + x.sites.length), 1);
-		const parts: string[] = [];
-		// named destinations on the inner ring, the rest outside; rings split when crowded
-		const inner = shown.filter(x => x.named);
-		const outer = shown.filter(x => !x.named);
-		const place = (list: ServiceGroup[], rx: number, ry: number, offset: number) => list.map((x, i) => {
-			const a = offset + (2 * Math.PI * i) / Math.max(list.length, 1) - Math.PI / 2;
-			return { g: x, x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
-		});
-		const nodes = [
-			...place(inner, outer.length ? 230 : 290, outer.length ? 140 : 185, 0),
-			...place(outer, 300, 205, Math.PI / Math.max(outer.length, 1)),
+		const els: El[] = [];
+		const named = groups.filter(g => g.named && g.sites.length);
+		const weight = new Map(named.map(g => [g.name, g.calls + g.sites.length]));
+		const max = Math.max(1, ...weight.values());
+		const size = (w: number) => Math.round(16 + 26 * Math.sqrt(w / max));
+		const id = (kind: string, name: string) => `${kind}:${name}`;
+
+		// the project's side: its busiest parts, the rest folded into one
+		const links = areaLinks(this.model);
+		const areas = [...links.entries()].map(([a, m]) => ({ a, n: [...m.values()].reduce((t, e) => t + e.calls + e.setup, 0) }))
+			.sort((x, y) => y.n - x.n || x.a.localeCompare(y.a));
+		const AREAS = 14;
+		const shownAreas = areas.slice(0, AREAS).map(x => x.a);
+		const areaId = (a: string) => id('area', shownAreas.includes(a) ? a : '(other parts)');
+		els.push({ data: { id: 'code', label: `${this.project}: your code`, kind: 'code' } });
+		const areaList = areas.length > AREAS ? [...shownAreas, '(other parts)'] : shownAreas;
+		areaList.forEach((a, i) => els.push({
+			data: { id: id('area', a), label: a === '(other parts)' ? `${areas.length - AREAS} other parts` : a, kind: 'area', parent: 'code' },
+			position: { x: 0, y: i * 54 },
+		}));
+
+		// the outside: clusters (boxes) first, then single services, then the unnamed addresses folded into one each
+		const cl = clusters(this.model);
+		const inCluster = new Map<string, string>();
+		cl.forEach(c => c.members.forEach(m => inCluster.set(m, c.id)));
+		const items: { id?: string; label?: string; why?: string; members: string[] }[] = [
+			...cl.map(c => ({ id: id('cluster', c.id), label: c.name, why: c.why, members: c.members })),
+			...named.filter(g => !inCluster.has(g.name)).map(g => ({ members: [g.name] })),
 		];
-		for (const n of nodes) {
-			parts.push(`<line x1="${cx}" y1="${cy}" x2="${n.x.toFixed(1)}" y2="${n.y.toFixed(1)}" class="edge${n.g.calls ? '' : ' setup'}"/>`);
+		const runtime = groups.filter(g => g.category === RUNTIME);
+		const config = groups.filter(g => g.category === CONFIG);
+		const CELL_W = 170, CELL_H = 74, X0 = 420;
+		const cols = [{ x: X0, y: 0 }, { x: X0 + 3 * CELL_W + 60, y: 0 }];
+		for (const it of items) {
+			const per = Math.min(3, Math.ceil(Math.sqrt(it.members.length)));
+			const rows = Math.ceil(it.members.length / per);
+			const col = cols[0].y <= cols[1].y ? cols[0] : cols[1];
+			const top = col.y + (it.id ? 34 : 0);
+			if (it.id) {
+				els.push({ data: { id: it.id, label: it.label!, why: it.why!, kind: 'cluster' } });
+			}
+			it.members.forEach((m, i) => {
+				const g = named.find(x => x.name === m)!;
+				els.push({
+					data: { id: id('svc', m), label: m.length > 30 ? m.slice(0, 29) + '…' : m, name: m, kind: 'service', category: g.category,
+						size: size(weight.get(m) ?? 1), calls: g.calls, files: g.files.length, ...(it.id ? { parent: it.id } : {}) },
+					position: { x: col.x + (i % per) * CELL_W, y: top + Math.floor(i / per) * CELL_H },
+				});
+			});
+			col.y = top + rows * CELL_H + (it.id ? 40 : 6);
 		}
-		parts.push(`<g class="hub"><circle cx="${cx}" cy="${cy}" r="34"/><text x="${cx}" y="${cy + 4}" text-anchor="middle">${esc(this.project.slice(0, 14))}</text></g>`);
-		for (const n of nodes) {
-			const r = 7 + 15 * Math.sqrt((n.g.calls + n.g.sites.length) / max);
-			const label = n.g.name.length > 26 ? n.g.name.slice(0, 25) + '…' : n.g.name;
-			// labels point away from the centre: beside a node on the sides, above or below it at the top and bottom
-			const dx = (n.x - cx) / (W / 2), dy = n.y - cy;
-			const side = Math.abs(dx) > 0.35;
-			const tx = side ? n.x + Math.sign(dx) * (r + 5) : n.x;
-			const ty = side ? n.y + 4 : dy >= 0 ? n.y + r + 13 : n.y - r - 5;
-			const anchor = side ? (dx > 0 ? 'start' : 'end') : 'middle';
-			parts.push(`<g class="node" tabindex="0" role="button" data-service="${esc(n.g.name)}">`
-				+ `<title>${esc(n.g.name)}: ${esc(n.g.category)}, ${plural(n.g.calls, 'call')} in ${plural(n.g.files.length, 'file')}</title>`
-				+ `<circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${r.toFixed(1)}" style="fill:${COLORS[n.g.category] ?? COLORS[RUNTIME]}"/>`
-				+ `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}">${esc(label)}</text></g>`);
+		const folded: [ServiceGroup[], string, string][] = [[config, 'cfg', 'addresses from configuration'], [runtime, 'rt', 'addresses decided at runtime']];
+		for (const [list, key, label] of folded) {
+			if (!list.length) {
+				continue;
+			}
+			const col = cols[0].y <= cols[1].y ? cols[0] : cols[1];
+			const n = list.reduce((t, g) => t + g.calls + g.sites.length, 0);
+			els.push({
+				data: { id: id('fold', key), label: `${list.length} ${label}`, kind: 'folded', category: list[0].category, size: size(Math.min(n, max)),
+					calls: list.reduce((t, g) => t + g.calls, 0), files: new Set(list.flatMap(g => g.files)).size },
+				position: { x: col.x, y: col.y + 10 },
+			});
+			col.y += CELL_H + 10;
+			list.forEach(g => weight.set(g.name, 0));
 		}
-		const more = groups.length - shown.length;
-		return `<svg class="map" viewBox="0 0 ${W} ${H}" role="img" aria-label="Map of what this project talks to">${parts.join('')}</svg>`
-			+ (more > 0 ? `<p class="hint">and ${more} more in the list below.</p>` : '');
+		const target = (svc: string) => {
+			const g = groups.find(x => x.name === svc);
+			return g?.category === RUNTIME ? id('fold', 'rt') : g?.category === CONFIG ? id('fold', 'cfg') : id('svc', svc);
+		};
+
+		// edges: part of the project -> what it talks to, thicker for more calls; dashed when it only sets up a client
+		const edges = new Map<string, { calls: number; setup: number }>();
+		for (const [a, m] of links) {
+			for (const [svc, e] of m) {
+				const k = `${areaId(a)}>${target(svc)}`;
+				const cur = edges.get(k) ?? { calls: 0, setup: 0 };
+				edges.set(k, { calls: cur.calls + e.calls, setup: cur.setup + e.setup });
+			}
+		}
+		const emax = Math.max(1, ...[...edges.values()].map(e => e.calls + e.setup));
+		for (const [k, e] of [...edges.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+			const [source, tgt] = k.split('>');
+			els.push({ data: { id: `e:${k}`, source, target: tgt, w: 1 + 5 * Math.sqrt((e.calls + e.setup) / emax), setup: !e.calls, calls: e.calls } });
+		}
+		const json = JSON.stringify(els).replace(/</g, '\\u003c');
+		return `<div class="mapbar"><button class="secondary" data-map="fit" title="Show everything">Fit</button>`
+			+ `<button class="secondary" data-map="in" title="Zoom in" aria-label="Zoom in">+</button>`
+			+ `<button class="secondary" data-map="out" title="Zoom out" aria-label="Zoom out">−</button>`
+			+ `<span id="mapinfo" class="hint" aria-live="polite">Click something to see what it's connected to.</span></div>`
+			+ `<div id="cy" role="img" aria-label="Map of what this project talks to: ${named.length} named destinations in ${cl.length} groups. `
+			+ `The same information is in the list below."></div>`
+			+ `<script type="application/json" id="graph">${json}</script>`
+			+ '<noscript><p class="hint">The map needs scripts; the list below has the same information.</p></noscript>';
 	}
 
 	private legend(groups: ServiceGroup[]): string {
 		const present = CATEGORY_ORDER.filter(c => groups.some(x => x.category === c));
 		return '<ul class="legend">' + present.map(c =>
-			`<li><span class="dot" style="background:${COLORS[c]}"></span>${esc(CATEGORY_TITLES[c] ?? c)}</li>`).join('')
+			`<li><span class="dot ${COLORS[c]}"></span>${esc(CATEGORY_TITLES[c] ?? c)}</li>`).join('')
+			+ '<li><span class="box"></span>things that belong together (same site, same topic, built on each other)</li>'
 			+ '<li><span class="line"></span>calls it</li><li><span class="line dashed"></span>only sets up a client</li></ul>';
 	}
 
@@ -198,7 +269,7 @@ export class Overview {
 		if (!groups.length) {
 			return '<p class="hint">Nothing yet.</p>';
 		}
-		const rows = groups.map(x => `<tr><td><a href="#" data-service="${esc(x.name)}"><span class="dot" style="background:${COLORS[x.category] ?? COLORS[RUNTIME]}"></span>${esc(x.name)}</a>`
+		const rows = groups.map(x => `<tr><td><a href="#" data-service="${esc(x.name)}"><span class="dot ${COLORS[x.category] ?? COLORS[RUNTIME]}"></span>${esc(x.name)}</a>`
 			+ `<div class="sub">${esc(x.about)}</div>${this.usedFor(x)}</td>`
 			+ `<td class="num">${x.calls ? plural(x.calls, 'call') : 'setup'}</td><td class="num">${plural(x.files.length, 'file')}</td></tr>`);
 		return `<table class="list">${rows.join('')}</table>`;
@@ -211,26 +282,31 @@ export class Overview {
 
 	private keys(env: EnvVar[]): string {
 		// keys for what the code talks to first: those are the ones a newcomer has to go and get
-		const required = env.filter(v => v.required).sort((a, b) => Number(!!b.service) - Number(!!a.service) || a.name.localeCompare(b.name));
+		// secrets and addresses with no default: what a newcomer has to go and get. Keys for what the code talks to first.
+		const required = env.filter(mustSet).sort((a, b) => Number(!!b.service) - Number(!!a.service)
+			|| Number(b.kind === 'secret') - Number(a.kind === 'secret') || a.name.localeCompare(b.name));
+		const optional = env.length - required.length;
+		const rest = optional ? `<p class="hint">${plural(optional, 'other setting')} (switches, tuning, or with a default) are optional to get started: `
+			+ 'see the "Needed to run locally" view.</p>' : '';
 		if (!env.length) {
 			return '<p class="hint">The code reads no environment variables.</p>';
 		}
 		if (!required.length) {
-			return '<p class="hint">Every environment variable the code reads has a default: you can run it without setting any.</p>';
+			return '<p class="hint">No keys or addresses must be set: every one the code reads has a default.</p>' + rest;
 		}
 		const doc = this.model.documented ? '' : '<p class="hint">This project has no .env.example to copy from.</p>';
 		const rows = required.slice(0, 30).map(v => {
 			const r = v.reads[0];
-			return `<tr><td><code>${esc(v.name)}</code>${v.documented === false ? ' <span class="tag">not in .env.example</span>' : ''}`
+			return `<tr><td><code>${esc(v.name)}</code> <span class="chip">${ENV_KIND_LABEL[v.kind]}</span>${v.documented === false ? ' <span class="tag">not in .env.example</span>' : ''}`
 				+ `<div class="sub">${v.service ? `for <a href="#" data-service="${esc(v.service)}">${esc(v.service)}</a>` : 'read'} in `
 				+ `<a href="#" data-file="${esc(r.file)}" data-line="${r.item.line}">${esc(r.file)}:${r.item.line}</a></div></td></tr>`;
 		});
 		return `${doc}<table class="list">${rows.join('')}</table>`
-			+ (required.length > 30 ? `<p class="hint">and ${required.length - 30} more in the "Needed to run locally" view.</p>` : '');
+			+ (required.length > 30 ? `<p class="hint">and ${required.length - 30} more in the "Needed to run locally" view.</p>` : '') + rest;
 	}
 
 	private startHere(): string {
-		const files = this.model.allFiles().map(f => ({ f, calls: f.calls.filter(c => c.kind === 'call'), services: new Set(f.calls.map(c => c.service)) }))
+		const files = this.model.allFiles().map(f => ({ f, calls: this.model.callsIn(f.path).filter(c => c.kind === 'call'), services: new Set(this.model.callsIn(f.path).map(c => c.service)) }))
 			.filter(x => x.calls.length).sort((a, b) => b.services.size - a.services.size || b.calls.length - a.calls.length).slice(0, 8);
 		if (!files.length) {
 			return '<p class="hint">No network calls yet.</p>';
@@ -243,7 +319,7 @@ export class Overview {
 
 	private legendText(): string {
 		return '<section><h2>How to read this</h2><dl class="legend-text">'
-			+ CATEGORY_ORDER.map(c => `<dt><span class="dot" style="background:${COLORS[c]}"></span>${esc(c)}</dt><dd>${esc(CATEGORY_TEXT[c])}</dd>`).join('')
+			+ CATEGORY_ORDER.map(c => `<dt><span class="dot ${COLORS[c]}"></span>${esc(c)}</dt><dd>${esc(CATEGORY_TEXT[c])}</dd>`).join('')
 			+ '<dt>→ call</dt><dd>This line talks to it.</dd><dt>⚙ client setup</dt><dd>This line creates the client; the calls happen elsewhere.</dd>'
 			+ '</dl><p class="hint">EgressLens reads code, it never runs it. A package counts as talking to the network when its own source, '
 			+ 'followed down through its dependencies, reaches the language\'s built-in network functions.</p></section>';
@@ -255,7 +331,7 @@ export class Overview {
 		const env = this.model.envVars().filter(v => v.service === g.name);
 		const out: string[] = [];
 		out.push('<nav><a href="#" data-cmd="home">← Overview</a></nav>');
-		out.push(`<header><h1><span class="dot big" style="background:${COLORS[g.category] ?? COLORS[RUNTIME]}"></span>${esc(g.name)}</h1>`);
+		out.push(`<header><h1><span class="dot big ${COLORS[g.category] ?? COLORS[RUNTIME]}"></span>${esc(g.name)}</h1>`);
 		out.push(`<p class="lede">${esc(g.about)}</p>`);
 		const facts: string[] = [`<span class="chip">${esc(g.category)}</span>`];
 		if (pkg?.version) {
@@ -356,22 +432,20 @@ table.list { border-collapse: collapse; width: 100%; }
 table.list td { padding: 6px 4px; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.2)); vertical-align: top; }
 td.num { text-align: right; white-space: nowrap; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: middle; }
+.dot.c-pkg { background: var(--vscode-charts-blue); } .dot.c-http { background: var(--vscode-charts-green); }
+.dot.c-int { background: var(--vscode-charts-purple); } .dot.c-cfg { background: var(--vscode-charts-orange); }
+.dot.c-rt { background: var(--vscode-descriptionForeground); }
 .dot.big { width: 14px; height: 14px; margin: 0; }
 .tag, .chip { font-size: .8em; padding: 1px 6px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .facts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-svg.map { width: 100%; max-height: 520px; display: block; overflow: visible; }
-svg.map .edge { stroke: var(--vscode-foreground); stroke-opacity: .22; stroke-width: 1.2; }
-svg.map .edge.setup { stroke-dasharray: 4 4; }
-svg.map .hub circle { fill: var(--vscode-button-background); }
-svg.map .hub text { fill: var(--vscode-button-foreground); font-size: 12px; font-weight: 600; }
-svg.map .node { cursor: pointer; }
-svg.map .node circle { stroke: var(--vscode-editor-background); stroke-width: 2; }
-svg.map .node text { fill: var(--vscode-foreground); font-size: 11.5px; }
-svg.map .node:hover circle, svg.map .node:focus circle { stroke: var(--vscode-focusBorder); stroke-width: 3; }
-svg.map .node:focus { outline: none; }
 ul.legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .9em; color: var(--vscode-descriptionForeground); }
 ul.legend .line { display: inline-block; width: 22px; border-top: 1.5px solid var(--vscode-foreground); opacity: .5; margin-right: 6px; vertical-align: middle; }
 ul.legend .line.dashed { border-top-style: dashed; }
+ul.legend .box { display: inline-block; width: 18px; height: 12px; border: 1px dashed var(--vscode-descriptionForeground); border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+#cy { width: 100%; height: 640px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.25)); border-radius: 4px; }
+.mapbar { display: flex; align-items: center; gap: 4px; margin: 8px 0; flex-wrap: wrap; }
+.mapbar button { margin-right: 0; min-width: 32px; }
+#mapinfo { margin-left: 10px; }
 dl.legend-text { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 dl.legend-text dt { font-weight: 600; } dl.legend-text dd { margin: 0; color: var(--vscode-descriptionForeground); }
 .sites ul { list-style: none; padding-left: 4px; margin: 0; }
@@ -404,4 +478,84 @@ document.addEventListener('keydown', e => {
     vscode.postMessage({ cmd: 'service', name: e.target.dataset.service });
   }
 });
+
+// the map: drawn by the bundled Cytoscape.js with the positions the extension computed (no random layout)
+(function () {
+  const box = document.getElementById('cy');
+  const data = document.getElementById('graph');
+  if (!box || !data || typeof cytoscape !== 'function') { if (box) box.style.display = 'none'; return; }
+  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+  const fg = css('--vscode-foreground') || '#ccc';
+  const muted = css('--vscode-descriptionForeground') || '#999';
+  const bg = css('--vscode-editor-background') || '#1e1e1e';
+  const link = css('--vscode-textLink-foreground') || '#4daafc';
+  const colors = {
+    'package': css('--vscode-charts-blue') || '#3794ff', 'HTTP API': css('--vscode-charts-green') || '#89d185',
+    'internal service': css('--vscode-charts-purple') || '#b180d7', 'address from config': css('--vscode-charts-orange') || '#d18616',
+    'address decided at runtime': muted,
+  };
+  const font = css('--vscode-font-family') || 'sans-serif';
+  const cy = cytoscape({
+    container: box, elements: JSON.parse(data.textContent), layout: { name: 'preset', fit: true, padding: 30 },
+    minZoom: 0.15, maxZoom: 3, boxSelectionEnabled: false, autoungrabify: true,
+    style: [
+      { selector: 'node', style: { 'font-family': font, 'font-size': 13, 'min-zoomed-font-size': 7, color: fg, label: 'data(label)', 'text-wrap': 'ellipsis', 'text-max-width': 150 } },
+      { selector: 'node[kind="service"], node[kind="folded"]', style: {
+        width: 'data(size)', height: 'data(size)', 'background-color': n => colors[n.data('category')] || muted,
+        'text-valign': 'bottom', 'text-margin-y': 4, 'border-width': 2, 'border-color': bg } },
+      { selector: 'node[kind="folded"]', style: { shape: 'round-rectangle', 'background-opacity': 0.55 } },
+      { selector: 'node[kind="area"]', style: { shape: 'round-rectangle', width: 190, height: 30, 'background-color': css('--vscode-textCodeBlock-background') || '#2b2b2b',
+        'border-width': 1, 'border-color': css('--vscode-widget-border') || '#444', 'text-valign': 'center', 'text-max-width': 176,
+        'font-family': css('--vscode-editor-font-family') || 'monospace' } },
+      { selector: 'node[kind="code"], node[kind="cluster"]', style: { shape: 'round-rectangle', 'background-opacity': 0.06, 'background-color': fg,
+        'border-width': 1, 'border-style': 'dashed', 'border-color': muted, 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -6,
+        'font-weight': 'bold', 'font-size': 12, padding: 16 } },
+      { selector: 'node[kind="code"]', style: { 'border-style': 'solid', 'background-opacity': 0.03 } },
+      { selector: 'edge', style: { width: 'data(w)', 'line-color': fg, opacity: 0.22, 'curve-style': 'bezier', 'target-arrow-shape': 'none' } },
+      { selector: 'edge[?setup]', style: { 'line-style': 'dashed' } },
+      { selector: '.faded', style: { opacity: 0.12 } },
+      { selector: 'edge.on', style: { opacity: 0.85, 'line-color': link } },
+      { selector: 'node.on', style: { 'border-color': link, 'border-width': 3 } },
+    ],
+  });
+  const info = document.getElementById('mapinfo');
+  const say = (html) => { info.innerHTML = html; };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const reset = () => { cy.elements().removeClass('faded on'); say("Click something to see what it's connected to."); };
+  const focus = (n) => {
+    const near = n.isParent() ? n.children().closedNeighborhood().union(n) : n.closedNeighborhood();
+    cy.elements().addClass('faded').removeClass('on');
+    near.removeClass('faded'); near.ancestors().removeClass('faded'); near.edges().addClass('on'); n.addClass('on');
+    if (n.isParent()) n.children().removeClass('faded');
+    return near;
+  };
+  cy.on('tap', e => { if (e.target === cy) { reset(); cy.animate({ fit: { padding: 30 } }, { duration: 250 }); } });
+  cy.on('tap', 'node', e => {
+    const n = e.target, d = n.data();
+    if (d.kind === 'cluster' || d.kind === 'code') {
+      focus(n);
+      cy.animate({ fit: { eles: n.union(n.children()), padding: 50 } }, { duration: 300 });
+      say(d.kind === 'cluster' ? '<strong>' + esc(d.label) + '</strong>: ' + esc(d.why) + '. ' + n.children().length + ' inside.' : 'The parts of your code that make network calls.');
+      return;
+    }
+    const near = focus(n);
+    if (d.kind === 'area') {
+      const used = near.nodes().filter(x => x.id() !== n.id() && x.data('kind') !== 'code').map(x => x.data('label'));
+      say('<strong>' + esc(d.label) + '</strong> talks to ' + (used.length ? esc(used.join(', ')) : 'nothing directly') + '.');
+    } else {
+      const by = near.nodes().filter(x => x.data('kind') === 'area').map(x => x.data('label'));
+      const page = d.kind === 'service' ? ' <a href="#" data-service="' + esc(d.name) + '">Open its page</a>' : '';
+      say('<strong>' + esc(d.label) + '</strong>: ' + d.calls + ' call' + (d.calls === 1 ? '' : 's') + ' in ' + d.files + ' file' + (d.files === 1 ? '' : 's')
+        + (by.length ? ', from ' + esc(by.join(', ')) : '') + '.' + page);
+    }
+  });
+  cy.on('dbltap', 'node[kind="service"]', e => vscode.postMessage({ cmd: 'service', name: e.target.data('name') }));
+  cy.on('mouseover', 'node', () => { box.style.cursor = 'pointer'; });
+  cy.on('mouseout', 'node', () => { box.style.cursor = ''; });
+  document.querySelectorAll('[data-map]').forEach(b => b.addEventListener('click', () => {
+    const z = cy.zoom(), c = { x: box.clientWidth / 2, y: box.clientHeight / 2 };
+    if (b.dataset.map === 'fit') { reset(); cy.animate({ fit: { padding: 30 } }, { duration: 250 }); }
+    else cy.animate({ zoom: { level: b.dataset.map === 'in' ? z * 1.4 : z / 1.4, renderedPosition: c } }, { duration: 150 });
+  }));
+})();
 `;

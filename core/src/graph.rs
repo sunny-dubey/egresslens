@@ -492,7 +492,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
     sql_drivers.sort();
     sql_drivers.dedup();
     Summary { network, centric, net_funcs, net_methods, net_classes, defined, classes, net_factories, reexports, why, methods, net_pairs,
-        hosts: top(hosts, 5), via: top(via, 4), files: files.len(), sql_drivers }
+        hosts: top(hosts, 12), via: top(via, 4), files: files.len(), sql_drivers }
 }
 
 /// What does calling `path` inside a summarised package do? `None`: the name is re-exported from

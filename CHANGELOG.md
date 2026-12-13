@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **A map you can zoom into.** The overview's map now shows the parts of your code on one side and what they talk to on the other, with lines weighted by calls. Things that belong together are grouped in boxes: addresses on the same site, packages built on each other, look-alike SDKs, packages that share a topic. Every group says why it exists. Click a box to zoom onto it; click anything to see what it's connected to. Positions are computed, not random, so the same project always draws the same map. Drawn with Cytoscape.js (MIT), bundled with the extension; nothing is loaded from the network.
+- **Less noise.** A package the code uses to call URLs (httpx, requests) is a route, not a destination: its calls are listed by the address they reach, or as "address decided at runtime in <class>".
+- **Keys sorted by what they are.** Secrets, addresses, switches and tuning, other settings. Only secrets and addresses with no default count as "must be set"; switches are optional and folded away.
+- A key is linked to a service only when the variable's leading word names it (`GOOGLE_ADS_CLIENT_ID` is no longer tied to `googleapis.com`).
+- Python namespace packages (`google-genai`, `google-cloud-*`) are named by the distribution that owns the module.
+- Fixed: colour dots in the overview were blocked by the page's security policy.
+
 ## Unreleased
 
 - **Go databases are found.** `database/sql` calls are named after the driver the project imports (`_ "github.com/lib/pq"` → **lib/pq**), read from the driver's own `sql.Register` call. Query builders and wrappers that only reach the network through `database/sql` (squirrel, sqlx) are named after the same database. Drivers that don't use the network (an embedded SQLite, a mock with its own driver) aren't reported.

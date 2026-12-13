@@ -1,7 +1,7 @@
 // Sidebar trees and inline labels, worded for someone who has never seen this codebase.
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CATEGORY_ORDER, CATEGORY_TEXT, CallSite, CONFIG, EnvVar, HTTP, INTERNAL, Located, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
+import { CATEGORY_ORDER, CATEGORY_TEXT, CallSite, CONFIG, ENV_KIND_LABEL, ENV_KIND_TITLES, EnvVar, HTTP, INTERNAL, Located, Model, mustSet, PACKAGE, RUNTIME, ServiceGroup } from './model';
 
 export const CATEGORY_ICONS: Record<string, string> = {
 	[PACKAGE]: 'package', [HTTP]: 'globe', [INTERNAL]: 'server', [CONFIG]: 'settings', [RUNTIME]: 'question',
@@ -29,7 +29,7 @@ function openAt(root: string, file: string, line: number, col = 0): vscode.Comma
 	};
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 // ------------------------------------------------------------------ what it talks to
 type SNode =
@@ -198,8 +198,6 @@ type ENode =
 	| { type: 'var'; v: EnvVar }
 	| { type: 'read'; r: Located<{ line: number; function: string; via: string; default: boolean }> };
 
-const OTHER_REQUIRED = 'Other settings without a default';
-const OTHER_OPTIONAL = 'Other settings with a default';
 
 export class EnvTree implements vscode.TreeDataProvider<ENode> {
 	private readonly changed = new vscode.EventEmitter<void>();
@@ -217,10 +215,15 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 				this.view.message = undefined;
 				return;
 			}
-			const keys = vars.filter(v => v.service).length;
-			const required = vars.filter(v => v.required).length;
-			const undocumented = vars.filter(v => v.documented === false && v.required).length;
-			let msg = `${plural(keys, 'setting')} for what the code talks to; ${required} of ${vars.length} variables have no default in the code.`;
+			const must = vars.filter(mustSet);
+			const undocumented = must.filter(v => v.documented === false).length;
+			const flags = vars.filter(v => v.kind === 'flag').length;
+			let msg = must.length
+				? `${plural(must.length, 'key or address', 'keys and addresses')} must be set to run everything.`
+				: 'No keys or addresses must be set: every one the code reads has a default.';
+			if (flags) {
+				msg += flags === 1 ? ' 1 switch or tuning setting is optional.' : ` ${flags} switches and tuning settings are optional.`;
+			}
 			if (model.documented && undocumented) {
 				msg += ` ${undocumented} of those aren't in .env.example.`;
 			} else if (!model.documented) {
@@ -234,28 +237,31 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 		if (!n) {
 			const vars = this.model.envVars();
 			const byService = new Map<string, EnvVar[]>();
-			const otherReq: EnvVar[] = [];
-			const otherOpt: EnvVar[] = [];
+			const byKind = new Map<string, EnvVar[]>();
 			for (const v of vars) {
 				if (v.service) {
 					byService.set(v.service, [...(byService.get(v.service) ?? []), v]);
-				} else if (v.required) {
-					otherReq.push(v);
 				} else {
-					otherOpt.push(v);
+					// what you must set first; switches, tuning and settings with defaults last
+					const k = mustSet(v) ? v.kind : v.kind === 'flag' ? 'flag' : 'setting';
+					byKind.set(k, [...(byKind.get(k) ?? []), v]);
 				}
 			}
 			const nodes: ENode[] = [...byService.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, vs]) => ({
 				type: 'group', name, icon: 'key', vars: vs, collapsed: false,
 				tip: `Keys and settings for ${name}: named after it, or passed straight into its client.`,
 			}));
-			if (otherReq.length) {
-				nodes.push({ type: 'group', name: OTHER_REQUIRED, icon: 'warning', vars: otherReq, collapsed: otherReq.length > 15,
-					tip: 'Read without a fallback: the code expects these to be set.' });
-			}
-			if (otherOpt.length) {
-				nodes.push({ type: 'group', name: OTHER_OPTIONAL, icon: 'settings-gear', vars: otherOpt, collapsed: true,
-					tip: 'The code supplies a default, so you can skip these to get started.' });
+			const KINDS: { kind: string; title: string; icon: string; tip: string; collapsed: (n: number) => boolean }[] = [
+				{ kind: 'secret', title: 'Other secrets without a default', icon: 'warning', tip: 'Credentials the code reads with no fallback: get them from a maintainer.', collapsed: n => n > 15 },
+				{ kind: 'address', title: 'Other addresses without a default', icon: 'globe', tip: 'Where things are: URLs, hosts, databases, buckets.', collapsed: n => n > 15 },
+				{ kind: 'flag', title: ENV_KIND_TITLES.flag, icon: 'settings', tip: 'Feature switches, limits and log levels: optional to get started.', collapsed: () => true },
+				{ kind: 'setting', title: 'Other settings', icon: 'settings-gear', tip: 'Settings with a default, or that are neither keys nor addresses.', collapsed: () => true },
+			];
+			for (const k of KINDS) {
+				const vs = byKind.get(k.kind);
+				if (vs?.length) {
+					nodes.push({ type: 'group', name: k.title, icon: k.icon, vars: vs, collapsed: k.collapsed(vs.length), tip: k.tip });
+				}
 			}
 			return nodes;
 		}
@@ -279,7 +285,7 @@ export class EnvTree implements vscode.TreeDataProvider<ENode> {
 		if (n.type === 'var') {
 			const v = n.v;
 			const item = new vscode.TreeItem(v.name, vscode.TreeItemCollapsibleState.Collapsed);
-			const bits = [v.required ? 'no default' : 'has default'];
+			const bits = [ENV_KIND_LABEL[v.kind], v.required ? 'no default' : 'has default'];
 			if (v.documented === false) {
 				bits.push('not in .env.example');
 			}
@@ -326,7 +332,7 @@ export class Lenses implements vscode.CodeLensProvider {
 		if (!f) {
 			return [];
 		}
-		return f.calls.map(c => {
+		return this.model.callsIn(f.path).map(c => {
 			const range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
 			const verb = c.kind === 'call' ? '→' : '⚙ client for';
 			const title = c.category === RUNTIME ? `→ network call (${c.service})`

@@ -2,7 +2,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { enableFetch, installDependencies } from './actions';
-import { brief } from './insight';
+import { brief, Cluster, clusters } from './insight';
 import { Model, ServiceGroup } from './model';
 import { onboardingNotes } from './notes';
 import { Overview } from './overview';
@@ -12,7 +12,7 @@ import { EnvTree, Lenses, ServicesTree } from './views';
 const SCANNED = /\.(py|js|jsx|mjs|cjs|ts|tsx|mts|cts|go)$/;
 
 /** Returned for integration tests; not a public API. */
-export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string; brief: () => string }
+export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string; brief: () => string; clusters: () => Cluster[] }
 
 export async function activate(context: vscode.ExtensionContext): Promise<TestApi | undefined> {
 	const folder = vscode.workspace.workspaceFolders?.[0];
@@ -44,6 +44,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		status.tooltip = 'What this project talks to over the network: open the EgressLens overview';
 		status.show();
 	});
+	Overview.extensionUri = context.extensionUri;
 	const overview = (service?: string) => Overview.show(model, root, folder.name, service);
 	const setFilter = (q: string) => {
 		model.filter = q;
@@ -145,7 +146,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		});
 	}
 	const api: TestApi = { model, scanner, services, env, notes: () => onboardingNotes(model, folder.name),
-		brief: () => brief(model, folder.name) };
+		brief: () => brief(model, folder.name), clusters: () => clusters(model) };
 	return api;
 }
 
