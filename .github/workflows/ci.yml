@@ -87,10 +87,15 @@ jobs:
         env: { OVSX_PAT: "${{ secrets.OVSX_PAT }}" }
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT not set; skipping Open VSX"; exit 0; fi
-          # fail early, with the real reason, if the token is wrong
-          npx --yes ovsx verify-pat -p "$OVSX_PAT" || { echo "::error::OVSX_PAT is not a valid Open VSX token"; exit 1; }
-          # first release: claim the namespace; say why if that fails, instead of guessing
+          # first release: claim the namespace. Report the real reason if that fails, instead of guessing.
           if ! out=$(npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT" 2>&1); then
-            echo "$out" | grep -qi "already exists" && echo "namespace sunny-dubey already exists" || { echo "$out"; exit 1; }
+            if echo "$out" | grep -qi "already exists"; then
+              echo "namespace sunny-dubey already exists"
+            elif echo "$out" | grep -qi "invalid access token"; then
+              echo "::error::OVSX_PAT was rejected by Open VSX. Sign the Publisher Agreement, create a new token, and update the secret."
+              exit 1
+            else
+              echo "$out"; exit 1
+            fi
           fi
           for f in dist/*.vsix; do npx --yes ovsx publish "$f" -p "$OVSX_PAT"; done
