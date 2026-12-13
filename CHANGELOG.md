@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Go databases are found.** `database/sql` calls are named after the driver the project imports (`_ "github.com/lib/pq"` → **lib/pq**), read from the driver's own `sql.Register` call. Query builders and wrappers that only reach the network through `database/sql` (squirrel, sqlx) are named after the same database. Drivers that don't use the network (an embedded SQLite, a mock with its own driver) aren't reported.
+- **Addresses built from configuration are named.** EgressLens follows them through variables, clients and request objects: `url := fmt.Sprintf("%s/webhooks", cfg.Endpoint)`, `self.base_url = settings.API_URL`, `httpx.Client(base_url=settings.API_URL)`. Keyword arguments count only when their name says they're the address (`base_url=`, never `json=`).
+- **Runtime addresses are grouped by where they're decided**, such as *address decided at runtime in WebhookDeliveryWorker*, instead of one bucket.
+- **Python packages with compiled network code** (grpc's `cygrpc`) are followed: a call into the package's own compiled module counts when the binary uses the OS `connect` and `getaddrinfo`.
+- Go struct fields declared on one line (`struct{ db *sql.DB }`) are followed.
+
 ## 0.2.1
 
 - **No language models anywhere.** The optional advisor is removed: EgressLens is strictly deterministic static analysis. The same code and packages always give the same result, and a test checks it.

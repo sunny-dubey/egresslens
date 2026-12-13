@@ -19,6 +19,7 @@ export const VIA_TEXT: Record<string, string> = {
 	'URL in function': 'probably: the only URL in the same function',
 	'configuration': 'the address comes from configuration passed into the call',
 	'built-in network call': 'a built-in network function; the address is built at runtime',
+	'database driver': 'a database/sql call (or a library built on it): the database is the driver the project registers by importing it',
 };
 
 function openAt(root: string, file: string, line: number, col = 0): vscode.Command {
@@ -328,7 +329,7 @@ export class Lenses implements vscode.CodeLensProvider {
 		return f.calls.map(c => {
 			const range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
 			const verb = c.kind === 'call' ? '→' : '⚙ client for';
-			const title = c.category === RUNTIME ? '→ network call (address decided at runtime)'
+			const title = c.category === RUNTIME ? `→ network call (${c.service})`
 				: c.category === CONFIG ? `→ address from ${c.service}${c.package ? ` · via ${c.package}` : ''}`
 					: `${verb} ${c.service}${c.category === PACKAGE ? '' : ` · ${c.category}`}`;
 			return new vscode.CodeLens(range, { title, command: 'egresslens.showService', arguments: [c.service] });

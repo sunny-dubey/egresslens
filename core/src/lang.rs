@@ -20,6 +20,9 @@ pub struct Binding {
     pub member: String, // imported member, dotted: "Stripe", "S3Client" ("" = the module itself)
     pub arg: Option<String>, // first string argument of the call that created it: boto3.client("s3")
     pub host: Option<String>, // URL host baked into it: req := http.NewRequest("POST", "https://api.x.com")
+    /// configuration its address comes from: req := http.NewRequest("GET", fmt.Sprintf("%s/x", cfg.Endpoint)),
+    /// client = httpx.AsyncClient(base_url=settings.API_URL)
+    pub cfg: Option<String>,
 }
 
 impl Lang {
@@ -172,6 +175,11 @@ impl Lang {
                 r"^crypto/tls\.(Dial|DialWithDialer|Dialer\.(Dial|DialContext))$",
                 r"^net/smtp\.(Dial|SendMail)$",
                 r"^net/rpc(/jsonrpc)?\.(Dial|DialHTTP)$",
+                // database/sql talks to whatever driver the program registers (sql.Register in the driver's own
+                // source); classify.rs names the database after that driver, and drops it when no registered
+                // driver reaches the network (an embedded SQLite)
+                r"^database/sql\.(Open|OpenDB)$",
+                r"^database/sql\.(DB|Conn|Tx|Stmt|Open|OpenDB)(\.\w+)*\.(Query|QueryContext|QueryRow|QueryRowContext|Exec|ExecContext|Ping|PingContext|Begin|BeginTx|Prepare|PrepareContext|Conn|Commit|Rollback)$",
             ])),
             _ => JS.get_or_init(|| mk(&[
                 r"^(node:)?https?\.(request|get)$",
@@ -188,7 +196,7 @@ impl Lang {
         match self {
             Lang::Python => &["socket", "http.client", "urllib", "smtplib", "ftplib", "poplib", "imaplib", "telnetlib",
                               "xmlrpc", "nntplib", "open_connection", "create_connection"],
-            Lang::Go => &["\"net/http\"", "\"net\"", "\"crypto/tls\"", "\"net/smtp\"", "\"net/rpc"],
+            Lang::Go => &["\"net/http\"", "\"net\"", "\"crypto/tls\"", "\"net/smtp\"", "\"net/rpc", "\"database/sql\""],
             _ => &["fetch(", "WebSocket(", "XMLHttpRequest", "EventSource(", "sendBeacon", "'http'", "\"http\"", "'https'",
                    "\"https\"", "'node:http", "\"node:http", "'net'", "\"net\"", "'node:net'", "\"node:net\"", "'tls'",
                    "\"tls\"", "'http2'", "\"http2\"", "'dgram'", "\"dgram\""],
@@ -214,7 +222,7 @@ impl Lang {
 }
 
 fn b(spec: &str, member: &str) -> Binding {
-    Binding { spec: spec.to_string(), member: member.to_string(), arg: None, host: None }
+    Binding { spec: spec.to_string(), member: member.to_string(), arg: None, host: None, cfg: None }
 }
 
 fn js_import(text: &str) -> Vec<(Option<String>, Binding)> {

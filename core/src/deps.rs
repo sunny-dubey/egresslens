@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Bump when seeds or the analysis change, so cached summaries are recomputed.
-const ENGINE: &str = "g24";
+const ENGINE: &str = "g25";
 const MAX_FILES: usize = 6000;
 const MAX_BYTES: u64 = 2_000_000;
 const MAX_DEPTH: usize = 12;
@@ -459,7 +459,17 @@ impl Resolver {
         let dir = loc.dir.clone();
         let lang_of = |f: &FileFacts| Lang::from_path(&f.path).unwrap_or(Lang::Python);
         let optional: Vec<String> = loc.meta.optional.clone();
-        let summary = graph::summarise(&lang_of, &facts, &is_own, &mut |l, s, p| {
+        // Python: the package's own compiled modules that use the OS network functions (grpc's cygrpc)
+        let prefix = if loc.ecosystem == "pypi" && loc.dir.is_dir() {
+            self.env.py_site.iter().find_map(|s| loc.dir.strip_prefix(s).ok())
+                .map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("."))
+        } else { None };
+        let natives = if prefix.is_some() { native_net_modules(&loc.dir) } else { vec![] };
+        let native = |f: &FileFacts, c: &extract::Call| -> Option<String> {
+            let (Some(prefix), false) = (&prefix, natives.is_empty()) else { return None };
+            native_call(prefix, &natives, f, c)
+        };
+        let summary = graph::summarise(&lang_of, &facts, &is_own, &native, &mut |l, s, p| {
             // a call into an optional extra (pydantic -> email_validator) isn't what the package does for everyone
             if !optional.is_empty() {
                 if let Some(dep) = self.locate(l, s, &dir) {
@@ -512,6 +522,82 @@ impl Resolver {
     }
 }
 
+/// Does a compiled file use the operating system's network functions? Its symbol table names them: as imports
+/// from the C library (`connect`, `getaddrinfo`; `_connect` on macOS) or, statically linked, as definitions.
+/// Both are needed: libraries that only resolve names, or only connect local sockets, aren't clients.
+pub fn links_network(bin: &[u8]) -> bool {
+    let has = |name: &[u8]| {
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b == b'.';
+        let mut from = 0;
+        while let Some(i) = bin[from..].windows(name.len() + 1).position(|w| &w[..name.len()] == name && w[name.len()] == 0) {
+            let at = from + i;
+            // a whole symbol: nothing before it but a separator, or the single underscore of a C name on macOS
+            let before = if at == 0 { 0 } else { bin[at - 1] };
+            let ok = !ident(before) || (before == b'_' && (at < 2 || !ident(bin[at - 2])));
+            if ok {
+                return true;
+            }
+            from = at + 1;
+        }
+        false
+    };
+    has(b"connect") && has(b"getaddrinfo")
+}
+
+/// A Python package's own compiled modules (not the libraries bundled next to them in .dylibs / *.libs) that
+/// use the network, as module paths inside the package: "_cython.cygrpc" for grpc/_cython/cygrpc.cpython-312-darwin.so
+fn native_net_modules(dir: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let walker = ignore::WalkBuilder::new(dir).standard_filters(false).hidden(true).max_depth(Some(4))
+        .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false)
+            && e.file_name().to_str().map(|n| n.ends_with(".libs") || SKIP_DIRS.contains(&n)).unwrap_or(false)))
+        .build();
+    for e in walker.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !(name.ends_with(".so") || name.ends_with(".pyd")) || !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        if std::fs::metadata(e.path()).map(|m| m.len() > 256 << 20).unwrap_or(true) {
+            continue;
+        }
+        let Ok(bin) = std::fs::read(e.path()) else { continue };
+        if !links_network(&bin) {
+            continue;
+        }
+        let Ok(rel) = e.path().strip_prefix(dir) else { continue };
+        let mut parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        if let Some(last) = parts.pop() {
+            parts.push(last.split('.').next().unwrap_or(&last).to_string()); // cygrpc.cpython-312-darwin.so -> cygrpc
+        }
+        out.push(parts.join("."));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The compiled module a call in a package file goes into, if it's one of `natives`: `cygrpc.Channel(..)` after
+/// `from grpc._cython import cygrpc`, or `from ._cython import cygrpc` in grpc/_channel.py.
+fn native_call(prefix: &str, natives: &[String], f: &FileFacts, c: &extract::Call) -> Option<String> {
+    let spec = c.spec.as_ref()?;
+    let rel = if spec.starts_with('.') {
+        let dots = spec.chars().take_while(|&ch| ch == '.').count();
+        let mut parts: Vec<&str> = f.path.split('/').collect();
+        parts.pop(); // the file itself: its package is the directory
+        for _ in 1..dots {
+            parts.pop()?;
+        }
+        parts.extend(spec[dots..].split('.').filter(|x| !x.is_empty()));
+        parts.join(".")
+    } else if spec == prefix {
+        String::new()
+    } else {
+        spec.strip_prefix(&format!("{prefix}."))?.to_string()
+    };
+    let full = [rel.as_str(), c.path.as_str()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(".");
+    natives.iter().find(|m| full == **m || full.starts_with(&format!("{m}."))).map(|m| format!("{prefix}.{m}"))
+}
+
 fn parse_package(loc: &Located) -> Vec<FileFacts> {
     let mut files = vec![];
     if loc.dir.is_file() {
@@ -553,4 +639,19 @@ fn parse_package(loc: &Located) -> Vec<FileFacts> {
         parser.set_language(&lang.grammar()).ok()?;
         Some(extract::extract(&rel, lang, &src, &mut parser))
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::links_network;
+
+    #[test]
+    fn network_symbols_in_compiled_code() {
+        assert!(links_network(b"\0_connect\0_getaddrinfo\0"), "macOS imports");
+        assert!(links_network(b"\x7fELF\0connect\0getaddrinfo\0"), "ELF dynamic symbols");
+        assert!(!links_network(b"\0connect\0"), "connect alone: local sockets");
+        assert!(!links_network(b"\0getaddrinfo\0"), "resolving alone isn't connecting");
+        assert!(!links_network(b"\0disconnect\0PQconnect\0getaddrinfo_a_\0"), "other symbols that contain the names");
+        assert!(!links_network(b"\0__connect\0getaddrinfo failed\0"), "a different symbol, and a message");
+    }
 }

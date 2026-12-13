@@ -21,10 +21,18 @@ exports.run = async function () {
 	const labels = top().map(n => api.services.getTreeItem(n).label);
 	console.log('services:', labels.join(' | '));
 	for (const s of ['stripe', 'openai', 'httpx', 'boto3', '@aws-sdk/client-s3', 'resend', 'acmepay', 'mathy', '@acme/weather-sdk',
-		'api.razorpay.com', 'api.openai.com', 'api.twilio.com', 'aws/aws-sdk-go-v2/service/sqs', 'stripe/stripe-go', 'API_BASE']) {
+		'api.razorpay.com', 'api.openai.com', 'api.twilio.com', 'aws/aws-sdk-go-v2/service/sqs', 'stripe/stripe-go', 'API_BASE',
+		'lib/pq', 'acmerpc', 'config.Endpoint', 'settings.WEBHOOKS_BASE_URL', 'settings.LEDGER_API_BASE',
+		'address decided at runtime in WebhookClient', 'address decided at runtime in billing.py']) {
 		assert.ok(labels.includes(s), `missing ${s}`);
 	}
-	assert.strictEqual(labels[labels.length - 1], 'API_BASE', 'addresses from configuration come after named destinations');
+	// named destinations, then addresses from configuration, then addresses decided at runtime
+	const rank = { 'address from config': 1, 'address decided at runtime': 2 };
+	const ranks = top().map(n => rank[n.group.category] ?? 0);
+	assert.deepStrictEqual(ranks, [...ranks].sort(), 'named first, configuration next, runtime last');
+	assert.ok(!labels.includes('database/sql'), 'database/sql is named after the driver the project registers');
+	const pq = api.services.getTreeItem(top().find(n => n.group.name === 'lib/pq'));
+	assert.match(pq.tooltip.value, /Postgres driver/, 'the driver\'s own package doc');
 	console.log('message:', api.services.view.message);
 	assert.match(api.services.view.message, /talks to \d+ named destinations/);
 
@@ -93,6 +101,7 @@ exports.run = async function () {
 	assert.match(md, /\| \*\*stripe\*\* \(package\) \|/);
 	assert.match(md, /## Addresses from configuration/);
 	assert.match(md, /## Needed to run locally/);
+	assert.match(md, /- `WebhookClient`: 2 call\(s\)/, 'runtime calls grouped by where the address is decided');
 
 	// 8. decisions: usage profile, overlaps, the brief
 	const brief = api.brief();

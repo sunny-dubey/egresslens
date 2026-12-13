@@ -49,3 +49,34 @@ async def embed(text):
     # the same API as summarize(), reached a second way: an overlap worth a look
     async with httpx.AsyncClient() as h:
         return await h.post("https://api.openai.com/v1/embeddings", json={"input": text})
+
+
+# addresses from configuration, followed through variables and objects
+import urllib.request
+import acmerpc
+
+
+class Webhooks:
+    def __init__(self, settings):
+        self.base_url = settings.WEBHOOKS_BASE_URL
+        self.http = httpx.Client()
+        self.ledger = httpx.Client(base_url=settings.LEDGER_API_BASE)
+
+    def list(self):
+        return self.http.get(f"{self.base_url}/v1/webhooks")
+
+    def entries(self):
+        return self.ledger.get("/entries")
+
+    def relay(self, target):
+        page = self.http.get(f"{self.base_url}/v1/page")   # the response doesn't carry the address on
+        return self.http.post(target, json=page.json())
+
+
+def download(target):
+    return urllib.request.urlopen(target)   # only known at runtime: grouped under this file
+
+
+def rpc():
+    acmerpc.version()                      # pure Python: not a network call
+    return acmerpc.dial("ledger:443")      # its transport is compiled code that uses sockets

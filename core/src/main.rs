@@ -35,7 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c11";
+const CACHE_VERSION: &str = "c12";
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target", ".next", ".nuxt", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "third_party", ".git", "out", "bower_components", "Pods"];
 
@@ -310,6 +310,25 @@ fn main() {
             pkg_state.insert(key, st);
         }
     }
+    // Go: which database the project's database/sql calls reach, from the drivers it imports (usually blank: _ "github.com/lib/pq")
+    let mut sql = classify::SqlDrivers::default();
+    let mut go_pkgs: Vec<&PkgKey> = pkg_state.keys().filter(|k| k.0 == Lang::Go).collect();
+    go_pkgs.sort();
+    for (lang, spec, _) in go_pkgs {
+        if let Some((loc, s)) = resolver.summary(*lang, spec, &root) {
+            if !s.sql_drivers.is_empty() {
+                if std::env::var_os("EGRESSLENS_TRACE").is_some() {
+                    eprintln!("trace: {} registers sql drivers {:?}; network: {}, via {:?}", loc.name, s.sql_drivers, s.network, s.via);
+                }
+                sql.found = true;
+                // a driver of its own (lib/pq dials the server), not a mock or wrapper that only calls database/sql
+                if s.via.iter().any(|v| v != "database/sql") && !sql.network.iter().any(|(l, _)| l.name == loc.name) {
+                    sql.network.push((loc, s));
+                }
+            }
+        }
+    }
+    sql.network.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     let deps_ms = t_deps.elapsed().as_millis() as u64;
 
     // ---------------------------------------------------------------- phase 3: parse + classify
@@ -347,7 +366,7 @@ fn main() {
     let mut unchecked: HashMap<String, usize> = HashMap::new();
     let mut used = HashMap::new();
     {
-        let mut ctx = Ctx { resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
+        let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
         for (_, _, e) in &facts {
             let Some(f) = &e.facts else { continue };
             let r: FileResult = classify::classify(f, &mut ctx);

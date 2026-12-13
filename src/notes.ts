@@ -6,7 +6,8 @@ export function onboardingNotes(model: Model, project: string): string {
 	const env = model.envVars();
 	const named = groups.filter(g => g.named);
 	const config = groups.filter(g => g.category === CONFIG);
-	const runtime = groups.find(g => g.category === RUNTIME);
+	// grouped by where the address is decided: "address decided at runtime in WebhookDeliveryWorker"
+	const runtime = groups.filter(g => g.category === RUNTIME);
 	const link = (file: string, line: number) => `[${file}:${line}](${file}#L${line})`;
 	const out: string[] = [];
 	out.push(`# What ${project} talks to over the network`, '');
@@ -30,14 +31,16 @@ export function onboardingNotes(model: Model, project: string): string {
 		}
 		out.push('');
 	}
-	if (runtime) {
+	if (runtime.length) {
+		const calls = runtime.reduce((n, g) => n + g.sites.length, 0);
 		out.push('## Calls whose address is decided at runtime', '');
-		out.push(`${runtime.sites.length} call(s) through built-in network functions, in ${runtime.files.length} file(s):`, '');
-		for (const f of runtime.files.slice(0, 15)) {
-			out.push(`- ${f}`);
+		out.push(`${calls} call(s) through built-in network functions, by where the address is decided:`, '');
+		for (const g of runtime.slice(0, 15)) {
+			const where = g.name.startsWith(`${RUNTIME} in `) ? g.name.slice(RUNTIME.length + 4) : g.name;
+			out.push(`- \`${where}\`: ${g.sites.length} call(s), e.g. ${link(g.sites[0].file, g.sites[0].item.line)}`);
 		}
-		if (runtime.files.length > 15) {
-			out.push(`- … ${runtime.files.length - 15} more`);
+		if (runtime.length > 15) {
+			out.push(`- … ${runtime.length - 15} more`);
 		}
 		out.push('');
 	}

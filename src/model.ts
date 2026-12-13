@@ -16,7 +16,7 @@ export const CATEGORY_TEXT: Record<string, string> = {
 	[HTTP]: 'A web address written in the code.',
 	[INTERNAL]: 'A host inside your own network (Kubernetes service, .internal, .local).',
 	[CONFIG]: 'The address comes from configuration: an environment variable or a setting.',
-	[RUNTIME]: 'A built-in network call whose address is only known when the code runs.',
+	[RUNTIME]: 'A built-in network call whose address is only known when the code runs, grouped by the type or file it\'s in.',
 };
 
 export interface CallSite {
@@ -28,7 +28,7 @@ export interface CallSite {
 	symbol: string;
 	/** the package (or built-in module) the call goes through */
 	package: string;
-	/** a package name, a host, a configuration name, or RUNTIME */
+	/** a package name, a host, a configuration name, or `${RUNTIME} in <type or file>` */
 	service: string;
 	category: string;
 	about: string;

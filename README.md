@@ -58,7 +58,7 @@ Projects today are mostly glue: a language, a database, a few LLM providers and 
 
 EgressLens has no catalog of known services. It reads the packages your project actually uses:
 
-1. **Seeds.** For each language, it knows the standard library's *outbound* network functions: Python's `socket`, `http.client` and `urllib`; Node's `http`, `net` and `fetch`; Go's `net/http` and `net`. Servers (`listen`, `bind`, `serve`) aren't included.
+1. **Seeds.** For each language, it knows the standard library's *outbound* network functions: Python's `socket`, `http.client` and `urllib`; Node's `http`, `net` and `fetch`; Go's `net/http`, `net` and `database/sql`. Servers (`listen`, `bind`, `serve`) aren't included.
 2. **Package summaries.** For every third-party package your code calls, it reads the installed source (`node_modules`, your Python environment, Go's module cache). It works out which of the package's functions and classes reach those seeds, following inheritance, attributes and the package's own dependencies. Each package is summarised once and cached on your machine.
 3. **Your calls.** Each call into a package is judged against that summary at the level of the function or class:
    - `httpx.AsyncClient().get` counts;
@@ -67,8 +67,10 @@ EgressLens has no catalog of known services. It reads the packages your project 
    - `numpy.array` doesn't.
 4. **Names** come from the code and the package's own metadata:
    - a URL in the call (`api.razorpay.com`), or a URL constant passed in;
-   - a configuration name (`settings.PAYMENTS_BASE_URL`, `process.env.API_URL`);
+   - a configuration name (`settings.PAYMENTS_BASE_URL`, `process.env.API_URL`), followed through variables and objects: `url := fmt.Sprintf("%s/webhooks", cfg.Endpoint)`, `self.base_url = settings.API_URL`, `httpx.Client(base_url=settings.API_URL)`;
    - otherwise the package itself, with the description from its metadata and the hosts its code connects to.
+   
+   An address nobody can name before the code runs is grouped by where it's decided: *address decided at runtime in WebhookDeliveryWorker*.
 
 So it works for any repository, including the SDK nobody has heard of and your company's internal client.
 
@@ -83,6 +85,7 @@ So it works for any repository, including the SDK nobody has heard of and your c
 - It reads code and never runs it. Nothing about your project is sent anywhere. (The optional download only requests package names and versions from the public registries.)
 - Every finding says **how it was recognised**: from the package, from the URL in the call, from a request object, or *probably*, from the only URL in the same function. Hover a finding, or open its page.
 - It follows imports, assignments, constructor arguments, class attributes and inheritance, but it isn't a type checker. A client handed through many layers of dynamic code can be missed, and a package that builds its API at runtime is judged as a whole.
+- **Compiled code** is read only as far as its symbol table. A Python package's own compiled module counts as network when it uses the operating system's `connect` and `getaddrinfo` (grpc's `cygrpc`). Libraries bundled next to it aren't read, so drivers whose network code lives in a bundled C library (psycopg2's libpq, confluent-kafka's librdkafka) aren't found yet, and neither is psycopg 3, which picks its implementation at runtime.
 - Test files are skipped by default, since they usually call mocks. Turn on `egresslens.includeTests` to include them.
 
 Speed on a laptop:
@@ -98,7 +101,8 @@ The first scan includes summarising the dependencies. Summaries are cached per p
 
 Python and Go first, then TypeScript and JavaScript:
 - **Python:** the description, keywords and dependencies come from each package's metadata.
-- **Go:** the description comes from the package doc comment. Calls through your own functions' declared result types are followed (`g.getClient().Repositories.Get`), and functional options (`WithContext`) aren't counted as calls.
+- **Go:** the description comes from the package doc comment. Calls through your own functions' declared result types and through struct fields are followed (`g.getClient().Repositories.Get`, `tx := s.db.BeginTx(..)`), and functional options (`WithContext`) aren't counted as calls.
+- **Go databases:** `database/sql` calls, and libraries that only reach the network through it (squirrel, sqlx), are named after the driver the project imports: `_ "github.com/lib/pq"` makes them **lib/pq**, read from the driver's own `sql.Register("postgres", …)`. A driver that doesn't use the network (an embedded SQLite, a mock with its own driver) isn't reported.
 
 ## Settings
 
