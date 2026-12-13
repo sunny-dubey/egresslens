@@ -128,6 +128,18 @@ fn go_requires_of(module_dir: &Path) -> Vec<String> {
     out
 }
 
+/// A path without Windows' verbatim prefix (\\?\C:\...). `canonicalize` returns verbatim paths on Windows, and
+/// in those `/` is not a separator, so joining a module path such as `github.com/lib/pq@v1.10.9` names nothing.
+pub fn plain(p: PathBuf) -> PathBuf {
+    let stripped = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|r| r.as_bytes().get(1) == Some(&b':')).map(PathBuf::from);
+    stripped.unwrap_or(p)
+}
+
+/// `base` joined with a `/`-separated relative path one segment at a time, so it is right on every platform.
+pub fn join_rel(base: &Path, rel: &str) -> PathBuf {
+    rel.split('/').filter(|s| !s.is_empty()).fold(base.to_path_buf(), |d, s| d.join(s))
+}
+
 /// pydantic_core, Pydantic-Core and pydantic.core all name one distribution
 pub fn norm_dist(n: &str) -> String {
     n.to_ascii_lowercase().replace(['_', '.'], "-")
@@ -233,7 +245,7 @@ impl Env {
     pub fn discover(root: &Path, extra_python: Option<PathBuf>) -> Env {
         let mut venvs: Vec<PathBuf> = [".venv", "venv", "env", ".env"].iter().map(|d| root.join(d)).collect();
         if let Ok(v) = std::env::var("VIRTUAL_ENV") {
-            venvs.push(PathBuf::from(v));
+            venvs.push(plain(PathBuf::from(v)));
         }
         let mut py_site = vec![];
         if let Some(p) = extra_python {
@@ -292,8 +304,9 @@ impl Env {
         }
         let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).map(PathBuf::from).ok();
         let go_cache = std::env::var("GOMODCACHE").ok().map(PathBuf::from)
-            .or_else(|| std::env::var("GOPATH").ok().map(|g| PathBuf::from(g).join("pkg/mod")))
-            .or_else(|| home.map(|h| h.join("go/pkg/mod")))
+            .or_else(|| std::env::var("GOPATH").ok().map(|g| PathBuf::from(g).join("pkg").join("mod")))
+            .or_else(|| home.map(|h| h.join("go").join("pkg").join("mod")))
+            .map(plain)
             .filter(|p| p.is_dir());
         let mut go_requires = HashMap::new();
         for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build().flatten() {
@@ -336,7 +349,7 @@ impl Env {
             "npm" => {
                 let mut d = Some(from.to_path_buf());
                 while let Some(dir) = d {
-                    let cand = dir.join("node_modules").join(&pkg);
+                    let cand = join_rel(&dir.join("node_modules"), &pkg);
                     if cand.join("package.json").is_file() {
                         let meta = npm_meta(&cand.join("package.json"));
                         let stamp = format!("{}:{}", meta.version, mtime(&cand.join("package.json")));
@@ -347,7 +360,7 @@ impl Env {
                 None
             }
             "go" => {
-                let vendored = self.root.join("vendor").join(spec);
+                let vendored = join_rel(&self.root.join("vendor"), spec);
                 if vendored.is_dir() {
                     return Some(go_located(spec, &vendored, "vendor"));
                 }
@@ -355,7 +368,7 @@ impl Env {
                 let (m, v) = self.go_requires.iter().filter(|(m, _)| spec == m.as_str() || spec.starts_with(&format!("{m}/")))
                     .max_by_key(|(m, _)| m.len()).map(|(m, v)| (m.clone(), v.clone()))
                     .or_else(|| latest_in_cache(cache, spec))?;
-                let dir = cache.join(format!("{}@{v}", go_escape(&m)));
+                let dir = join_rel(cache, &format!("{}@{v}", go_escape(&m)));
                 dir.is_dir().then(|| go_located(&m, &dir, &v))
             }
             _ => None,
@@ -375,7 +388,7 @@ fn latest_in_cache(cache: &Path, spec: &str) -> Option<(String, String)> {
         let m = segs[..k].join("/");
         let esc = go_escape(&m);
         let Some((parent, base)) = esc.rsplit_once('/') else { continue };
-        let Ok(rd) = std::fs::read_dir(cache.join(parent)) else { continue };
+        let Ok(rd) = std::fs::read_dir(join_rel(cache, parent)) else { continue };
         let mut versions: Vec<String> = rd.flatten().filter_map(|e| e.file_name().to_str()
             .and_then(|n| n.strip_prefix(&format!("{base}@")).map(|v| v.to_string()))).collect();
         versions.sort();
@@ -458,7 +471,7 @@ impl Resolver {
             let module = loc.own.first().cloned().unwrap_or_default();
             let rel = spec.strip_prefix(module.as_str()).unwrap_or("").trim_start_matches('/');
             if !rel.is_empty() {
-                loc.dir = loc.dir.join(rel);
+                loc.dir = join_rel(&loc.dir, rel);
                 let doc = go_doc(&loc.dir);
                 if !doc.is_empty() { loc.meta.summary = doc }
             }
@@ -711,5 +724,22 @@ mod tests {
         assert!(!links_network(b"\0getaddrinfo\0"), "resolving alone isn't connecting");
         assert!(!links_network(b"\0disconnect\0PQconnect\0getaddrinfo_a_\0"), "other symbols that contain the names");
         assert!(!links_network(b"\0__connect\0getaddrinfo failed\0"), "a different symbol, and a message");
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn verbatim_drive_paths_lose_their_prefix() {
+        assert_eq!(plain(PathBuf::from(r"\\?\C:\work\repo")), PathBuf::from(r"C:\work\repo"));
+        assert_eq!(plain(PathBuf::from(r"\\?\UNC\host\share")), PathBuf::from(r"\\?\UNC\host\share"));
+        assert_eq!(plain(PathBuf::from("/home/me/repo")), PathBuf::from("/home/me/repo"));
+    }
+
+    #[test]
+    fn module_paths_join_by_segment() {
+        assert_eq!(join_rel(Path::new("base"), "github.com/lib/pq@v1.10.9"), Path::new("base").join("github.com").join("lib").join("pq@v1.10.9"));
     }
 }

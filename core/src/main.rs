@@ -239,10 +239,10 @@ fn main() {
     }
     let o = parse_args();
     let t0 = Instant::now();
-    let root = o.root.canonicalize().unwrap_or_else(|_| {
+    let root = deps::plain(o.root.canonicalize().unwrap_or_else(|_| {
         eprintln!("egresslens: no such directory {}", o.root.display());
         std::process::exit(2)
-    });
+    }));
     let _ = rayon::ThreadPoolBuilder::new().num_threads(o.threads).stack_size(16 << 20).build_global();
     let no_prefilter = std::env::var("EGRESSLENS_NO_PREFILTER").is_ok();
     let mut cache: Cache = o.cache.as_ref().and_then(|p| std::fs::read(p).ok())
