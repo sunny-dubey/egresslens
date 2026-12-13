@@ -86,12 +86,17 @@ pub struct FileFacts {
     /// Go: struct type -> field -> (spec, member) of its declared type, for c.field.Method() calls
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub fields: HashMap<String, HashMap<String, (String, String)>>,
+    /// Go: database/sql driver names this file registers: sql.Register("postgres", &Driver{})
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sql_drivers: Vec<String>,
 }
 
 struct Scope {
     name: String,
     class: bool,
     bindings: HashMap<String, Binding>,
+    /// variables holding an address from configuration: url := fmt.Sprintf("%s/x", cfg.Endpoint) -> "cfg.Endpoint"
+    cfgs: HashMap<String, String>,
     /// Go method scope: receiver variable and its type
     recv: Option<(String, String)>,
 }
@@ -189,6 +194,18 @@ impl<'a> X<'a> {
                 return Some((b.clone(), segs[k..].iter().map(|s| s.to_string()).collect()));
             }
         }
+        // Go: a field of the method's receiver, by its declared type: s.db.BeginTx in func (s *Store), with
+        // `type Store struct { db *sql.DB }` earlier in the file (so tx := s.db.BeginTx(..) is followed too)
+        if self.lang == Lang::Go && segs.len() >= 2 {
+            if let Some((var, ty)) = self.receiver() {
+                if segs[0] == var {
+                    if let Some((spec, member)) = self.f.fields.get(ty).and_then(|m| m.get(segs[1])) {
+                        let b = Binding { spec: spec.clone(), member: member.clone(), arg: None, host: None, cfg: None };
+                        return Some((b, segs[2..].iter().map(|s| s.to_string()).collect()));
+                    }
+                }
+            }
+        }
         // Go: the result of one of this file's functions or methods, by its declared type
         if self.lang == Lang::Go && !self.go_ret.is_empty() {
             let (key, at) = match self.receiver() {
@@ -206,7 +223,7 @@ impl<'a> X<'a> {
         }
         for (g, spec) in self.lang.globals() {
             if chain == *g {
-                return Some((Binding { spec: spec.to_string(), member: String::new(), arg: None, host: None }, vec![]));
+                return Some((Binding { spec: spec.to_string(), member: String::new(), arg: None, host: None, cfg: None }, vec![]));
             }
         }
         None
@@ -291,37 +308,109 @@ impl<'a> X<'a> {
         None
     }
 
+    /// The configuration in the first arguments of a call (the address is the first, second or third:
+    /// get(url), NewRequest(method, url), NewRequestWithContext(ctx, method, url)).
+    /// Keyword arguments count only when their name says they're the address (base_url=, endpoint=), never the
+    /// payload (json=, headers=, params=).
     fn cfg_of(&self, call: Node) -> Option<String> {
+        static KW: OnceLock<Regex> = OnceLock::new();
+        let kw = rx(&KW, r"(?i)(url|uri|host|endpoint|base|addr|address|server|domain|dsn|target)");
+        let Some(args) = call.child_by_field_name("arguments") else { return None };
+        let mut cur = args.walk();
+        let mut positional = 0;
+        for a in args.named_children(&mut cur).take(8) {
+            let value = if a.kind() == "keyword_argument" {
+                let name = a.child_by_field_name("name").map(|n| self.text(n)).unwrap_or("");
+                if !kw.is_match(name) {
+                    continue;
+                }
+                a.child_by_field_name("value")
+            } else {
+                positional += 1;
+                if positional > 3 {
+                    continue;
+                }
+                Some(a)
+            };
+            if let Some(c) = value.and_then(|v| self.cfg_expr(v)) {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    /// The configuration an expression's address comes from:
+    ///   - an env var read that names an address (API_URL yes, BUCKET or STRIPE_KEY no);
+    ///   - a setting: settings.PAYMENTS_BASE_URL, config.Endpoint, API_BASE (not a plain local variable);
+    ///   - a variable or object assigned one earlier in scope: url := fmt.Sprintf("%s/x", cfg.Endpoint),
+    ///     self.base = settings.API_URL, req := http.NewRequest("GET", url, nil).
+    fn cfg_expr(&self, a: Node) -> Option<String> {
         static ENV: OnceLock<Regex> = OnceLock::new();
         static ADDR: OnceLock<Regex> = OnceLock::new();
+        static CHAIN: OnceLock<Regex> = OnceLock::new();
         let env = rx(&ENV, r#"(?:process\.env\.([A-Za-z_]\w*)|import\.meta\.env\.([A-Za-z_]\w*)|environ(?:\.get)?\s*[\[(]\s*['"]([A-Za-z_]\w*)|getenv\(\s*['"]([A-Za-z_]\w*)|Getenv\(\s*"([A-Za-z_]\w*))"#);
         let addr = rx(&ADDR, r"(?i)\b([A-Za-z_][\w.]*(?:url|uri|host|endpoint|base|addr|address|server|domain)\w*)\b");
-        for a in self.args(call).into_iter().take(2) {
-            let t = self.text(a);
-            if t.len() > 200 {
-                continue;
+        let t = self.text(a);
+        if t.len() > 200 {
+            return None;
+        }
+        if let Some(c) = env.captures(t) {
+            let name = (1..=5).find_map(|i| c.get(i)).map(|m| m.as_str().to_string()).unwrap_or_default();
+            return (addr.is_match(&name) || name.to_ascii_lowercase().ends_with("_api")).then_some(name);
+        }
+        if let Some(c) = addr.captures(t) {
+            let name = c[1].trim_start_matches("this.").trim_start_matches("self.").to_string();
+            let last = name.rsplit('.').next().unwrap_or("");
+            let lower = name.to_ascii_lowercase();
+            let configured = (last.contains('_') && last.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_'))
+                || ["settings.", "config.", "conf.", "cfg.", "options.", "opts.", "env."].iter().any(|p| lower.starts_with(p) || lower.contains(&format!(".{p}")));
+            if configured {
+                return Some(name);
             }
-            if let Some(c) = env.captures(t) {
-                // only a variable that names an address: API_URL yes, BUCKET or STRIPE_KEY no
-                let name = (1..=5).find_map(|i| c.get(i)).map(|m| m.as_str().to_string()).unwrap_or_default();
-                if addr.is_match(&name) || name.to_ascii_lowercase().ends_with("_api") {
-                    return Some(name);
+        }
+        // names in the expression, longest first (self.base_url before self): a variable that carries configuration
+        for m in rx(&CHAIN, r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*").find_iter(t) {
+            let chain = norm_chain(m.as_str());
+            let segs: Vec<&str> = chain.split('.').collect();
+            for k in (1..=segs.len()).rev() {
+                let key = segs[..k].join(".");
+                if let Some(c) = self.stack.iter().rev().find_map(|s| s.cfgs.get(&key)) {
+                    return Some(c.clone());
                 }
-                continue;
-            }
-            // configuration, not a local variable: settings.PAYMENTS_BASE_URL, config.api_url, API_BASE
-            if let Some(c) = addr.captures(t) {
-                let name = c[1].trim_start_matches("this.").trim_start_matches("self.").to_string();
-                let last = name.rsplit('.').next().unwrap_or("");
-                let lower = name.to_ascii_lowercase();
-                let configured = (last.contains('_') && last.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_'))
-                    || ["settings.", "config.", "conf.", "cfg.", "options.", "opts.", "env."].iter().any(|p| lower.starts_with(p) || lower.contains(&format!(".{p}")));
-                if configured {
-                    return Some(name);
+                if let Some(c) = self.lookup(&key).and_then(|b| b.cfg.clone()) {
+                    return Some(c);
                 }
             }
         }
         None
+    }
+
+    /// `name = <value>`: remember that `name` holds an address from configuration, when the value is one
+    /// (a setting, a string built from one) or a call that builds one (fmt.Sprintf, urljoin, NewRequest).
+    /// Does this call's result carry the address it was given? A URL or request it builds, or a client it
+    /// constructs (httpx.Client(base_url=..), http.NewRequest(.., url, ..)) does; resp = client.get(url) doesn't.
+    fn carries_address(&self, call: Node) -> bool {
+        static BUILDER: OnceLock<Regex> = OnceLock::new();
+        let Some(c) = self.callee(call) else { return false };
+        let last = c.rsplit('.').next().unwrap_or("");
+        let ctor = call.kind() == "new_expression" || last.chars().next().map(|ch| ch.is_ascii_uppercase()).unwrap_or(false)
+            && (self.lang != Lang::Go || last.starts_with("New"));
+        ctor || rx(&BUILDER, r"(?i)^(sprintf|format|join|urljoin|joinpath|join_url|build_url|url|urlparse|parse|parserequesturi|str|string|newrequest\w*|request|build_request|with_path|copy_with|client|session|connect|create_client|from_url)$").is_match(last)
+    }
+
+    fn remember_cfg(&mut self, key: &str, val: Node) {
+        let cfg = if self.lang.call_kinds().contains(&val.kind()) {
+            if self.carries_address(val) { self.cfg_of(val) } else { None }
+        } else {
+            self.cfg_expr(val)
+        };
+        let Some(cfg) = cfg else { return };
+        let idx = if key.starts_with("this.") {
+            self.stack.iter().rposition(|s| s.class || s.recv.is_some()).unwrap_or(self.stack.len() - 1)
+        } else {
+            self.stack.len() - 1
+        };
+        self.stack[idx].cfgs.insert(key.to_string(), cfg);
     }
 
     fn visit(&mut self, n: Node) {
@@ -350,7 +439,7 @@ impl<'a> X<'a> {
                     self.settings_class(n, &name);
                 }
                 let parent_class = self.stack.last().filter(|s| s.class).map(|s| s.name.clone());
-                self.stack.push(Scope { name: name.clone(), class: is_class, bindings: HashMap::new(), recv });
+                self.stack.push(Scope { name: name.clone(), class: is_class, bindings: HashMap::new(), cfgs: HashMap::new(), recv });
                 if !is_class {
                     let (class, short) = match name.split_once('.') {
                         Some((c, m)) if lang == Lang::Go => (Some(c.to_string()), m.to_string()),
@@ -457,7 +546,8 @@ impl<'a> X<'a> {
         let tname = self.text(name).to_string();
         let body = self.text(ty);
         static FIELD: OnceLock<Regex> = OnceLock::new();
-        let re = rx(&FIELD, r"(?m)^\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_][\w]*\.[A-Za-z_]\w*)");
+        // one field per line, or several on one: struct{ db *sql.DB; log *zap.Logger }
+        let re = rx(&FIELD, r"(?m)(?:^|[{;])\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_][\w]*\.[A-Za-z_]\w*)");
         let mut map = HashMap::new();
         for c in re.captures_iter(body) {
             if let Some((b, rest)) = self.resolve(&c[2]) {
@@ -526,6 +616,12 @@ impl<'a> X<'a> {
                 }
                 return;
             }
+            // a database/sql driver registering itself, in the driver's own source: sql.Register("postgres", &Driver{})
+            if sym == "database/sql.Register" {
+                if let Some(a) = self.first_string_arg(n) {
+                    self.f.sql_drivers.push(a);
+                }
+            }
         }
         let callee_last = chain.rsplit('.').next().unwrap_or("").to_string();
         let last = callee_last.as_str();
@@ -537,7 +633,9 @@ impl<'a> X<'a> {
             .or_else(|| self.const_host(n));
         let bound_host = self.args(n).into_iter().filter(|a| a.kind() == "identifier")
             .find_map(|a| self.lookup(self.text(a)).and_then(|b| b.host.clone()));
-        let cfg = if url_host.is_none() { self.cfg_of(n) } else { None };
+        // the address from configuration: in the arguments, or carried by the client or request object called
+        // (client = httpx.AsyncClient(base_url=settings.API_URL); client.get("/users"))
+        let cfg = if url_host.is_none() { self.cfg_of(n).or_else(|| resolved.as_ref().and_then(|(b, _)| b.cfg.clone())) } else { None };
         let mut c = Call { func, line, col: s.column, end_line: e.row + 1, end_col: e.column, ctor, url_host, cfg, ..Default::default() };
         match resolved {
             Some((b, rest)) => {
@@ -630,7 +728,7 @@ impl<'a> X<'a> {
                         let member = join(&b, &rest);
                         let in_class = self.stack.last().map(|s| s.class).unwrap_or(false);
                         let key = if in_class { format!("this.{}", self.text(nm)) } else { self.text(nm).to_string() };
-                        self.bind(&key, Binding { spec: b.spec, member, arg: None, host: None });
+                        self.bind(&key, Binding { spec: b.spec, member, arg: None, host: None, cfg: None });
                     }
                 }
             }
@@ -658,11 +756,11 @@ impl<'a> X<'a> {
                         .map(|p| (p[1].to_string(), p.get(2).map(|x| x.as_str().to_string()).unwrap_or_else(|| p[1].to_string())))
                         .collect();
                     for (member, local) in props {
-                        self.bind(&local, Binding { spec: src.clone(), member, arg: None, host: None });
+                        self.bind(&local, Binding { spec: src.clone(), member, arg: None, host: None, cfg: None });
                     }
                 } else {
                     let key = norm_chain(self.text(name));
-                    self.bind(&key, Binding { spec: src, member: String::new(), arg: None, host: None });
+                    self.bind(&key, Binding { spec: src, member: String::new(), arg: None, host: None, cfg: None });
                 }
                 return;
             }
@@ -681,6 +779,7 @@ impl<'a> X<'a> {
                 None => break,
             }
         }
+        self.remember_cfg(&key, v);
         // `client or httpx.Client()`, `opts.client ?? new Client()`: whichever side we can follow
         if v.kind() == "boolean_operator" || (v.kind() == "binary_expression"
             && v.child_by_field_name("operator").map(|o| matches!(self.text(o), "||" | "??")).unwrap_or(false)) {
@@ -712,7 +811,8 @@ impl<'a> X<'a> {
                 let member = join(&b, &rest);
                 let arg = if is_call { self.first_string_arg(v) } else { None }.or(b.arg);
                 let host = if is_call { self.args(v).into_iter().find_map(|a| self.url_in(a)) } else { None }.or(b.host);
-                self.bind(&key, Binding { spec: b.spec, member, arg, host });
+                let cfg = if is_call { if self.carries_address(v) { self.cfg_of(v) } else { None } } else { b.cfg.clone() };
+                self.bind(&key, Binding { spec: b.spec, member, arg, host, cfg });
             }
         }
     }
@@ -735,7 +835,7 @@ impl<'a> X<'a> {
             let member = join(&b, &rest);
             let key = norm_chain(self.text(name));
             if !key.is_empty() {
-                self.bind(&key, Binding { spec: b.spec, member, arg: b.arg, host: b.host });
+                self.bind(&key, Binding { spec: b.spec, member, arg: b.arg, host: b.host, cfg: b.cfg });
             }
         }
     }
@@ -754,7 +854,7 @@ impl<'a> X<'a> {
 pub fn extract(path: &str, lang: Lang, src: &[u8], parser: &mut Parser) -> FileFacts {
     let mut x = X {
         src, lang,
-        stack: vec![Scope { name: String::new(), class: false, bindings: HashMap::new(), recv: None }],
+        stack: vec![Scope { name: String::new(), class: false, bindings: HashMap::new(), cfgs: HashMap::new(), recv: None }],
         f: FileFacts { path: path.to_string(), lang: lang.name().into(), ..Default::default() },
         consts: HashMap::new(),
         go_ret: HashMap::new(),

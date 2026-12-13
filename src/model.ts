@@ -16,7 +16,7 @@ export const CATEGORY_TEXT: Record<string, string> = {
 	[HTTP]: 'A web address written in the code.',
 	[INTERNAL]: 'A host inside your own network (Kubernetes service, .internal, .local).',
 	[CONFIG]: 'The address comes from configuration: an environment variable or a setting.',
-	[RUNTIME]: 'A built-in network call whose address is only known when the code runs.',
+	[RUNTIME]: 'A built-in network call whose address is only known when the code runs, grouped by the type or file it\'s in.',
 };
 
 export interface CallSite {
@@ -28,7 +28,7 @@ export interface CallSite {
 	symbol: string;
 	/** the package (or built-in module) the call goes through */
 	package: string;
-	/** a package name, a host, a configuration name, or RUNTIME */
+	/** a package name, a host, a configuration name, or `${RUNTIME} in <type or file>` */
 	service: string;
 	category: string;
 	about: string;
@@ -111,6 +111,52 @@ export interface EnvVar {
 	/** service this variable configures, and why we think so */
 	service?: string;
 	reason?: string;
+	/** what kind of setting it is, from its name and how it's used */
+	kind: EnvKind;
+}
+
+/**
+ * secret: a credential you have to obtain (STRIPE_SECRET_KEY); address: where something is (MONGODB_URI, API_BASE);
+ * flag: switches and tuning (CANVAS_FORCE_EDIT, LOG_LEVEL, MAX_RETRIES); setting: anything else.
+ */
+export type EnvKind = 'secret' | 'address' | 'flag' | 'setting';
+
+export const ENV_KIND_LABEL: Record<EnvKind, string> = { secret: 'secret', address: 'address', flag: 'switch', setting: 'setting' };
+
+export const ENV_KIND_TITLES: Record<EnvKind, string> = {
+	secret: 'Secrets and credentials', address: 'Addresses', flag: 'Switches and tuning', setting: 'Other settings',
+};
+
+/** By naming convention, word by word: the same name is always the same kind. */
+export function envKind(name: string): EnvKind {
+	const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+	const has = (...ws: string[]) => words.some(w => ws.includes(w));
+	if (has('KEY', 'SECRET', 'TOKEN', 'PASSWORD', 'PASSWD', 'PWD', 'CREDENTIAL', 'CREDENTIALS', 'PRIVATE', 'DSN', 'CERT', 'APIKEY', 'SALT', 'SIGNING')
+		|| /CONNECTION_?STRING/.test(name.toUpperCase())) {
+		return 'secret';
+	}
+	if (has('URL', 'URI', 'URLS', 'HOST', 'HOSTS', 'HOSTNAME', 'ENDPOINT', 'BASE', 'ADDR', 'ADDRESS', 'PORT', 'DOMAIN', 'BUCKET', 'REGION',
+		'DATABASE', 'DB', 'QUEUE', 'TOPIC', 'CONTAINER', 'PROJECT', 'ACCOUNT', 'SERVER', 'BROKER', 'WEBHOOK')) {
+		return 'address';
+	}
+	if (has('ENABLE', 'ENABLED', 'DISABLE', 'DISABLED', 'FORCE', 'DEBUG', 'FLAG', 'MODE', 'VERBOSE', 'LEVEL', 'TIMEOUT', 'LIMIT', 'MAX',
+		'MIN', 'TTL', 'INTERVAL', 'COUNT', 'SIZE', 'RETRIES', 'RETRY', 'WORKERS', 'CONCURRENCY', 'THRESHOLD', 'USE', 'SKIP', 'DRY', 'ENV',
+		'ENVIRONMENT', 'STAGE', 'RATE', 'SAMPLE', 'PERCENT', 'DELAY', 'BATCH', 'PAGE')) {
+		return 'flag';
+	}
+	return 'setting';
+}
+
+/** A setting you must set before running: a secret or an address with no default in the code. */
+export function mustSet(v: EnvVar): boolean {
+	return v.required && (v.kind === 'secret' || v.kind === 'address');
+}
+
+/** Like the core's runtime_name: grouped by the class the call is in, else the file. */
+export function runtimeName(path: string, func: string): string {
+	const dot = func.indexOf('.');
+	const owner = dot > 0 && /^[A-Z]/.test(func) ? func.slice(0, dot) : path.slice(path.lastIndexOf('/') + 1);
+	return `${RUNTIME} in ${owner}`;
 }
 
 export function isNamed(category: string): boolean {
@@ -131,8 +177,10 @@ export class Model {
 	fetched: string[] = [];
 	/** narrows the services view: matched against names, categories, packages and file paths */
 	filter = '';
+	private transportCache: Set<string> | undefined;
 
 	setDeps(msg: DepsMessage): void {
+		this.transportCache = undefined;
 		this.packages = msg.packages ?? [];
 		this.unchecked = msg.unchecked ?? [];
 		this.manifests = msg.manifests ?? [];
@@ -140,15 +188,18 @@ export class Model {
 	}
 
 	clear(): void {
+		this.transportCache = undefined;
 		this.files.clear();
 		this.changed.fire();
 	}
 
 	set(result: FileResult): void {
+		this.transportCache = undefined;
 		this.files.set(result.path, result);
 	}
 
 	remove(path: string): void {
+		this.transportCache = undefined;
 		this.files.delete(path);
 	}
 
@@ -168,10 +219,45 @@ export class Model {
 		return this.packages.find(p => p.name === name);
 	}
 
+	/**
+	 * Packages the code uses to call web addresses of its own (httpx, axios): general clients, not destinations.
+	 * Their calls with no address in sight are runtime addresses reached through them, not "calls to httpx".
+	 */
+	transports(): Set<string> {
+		if (this.transportCache) {
+			return this.transportCache;
+		}
+		// a client pointed at one configured vendor address (AnthropicFoundry(base_url=…)) is still that vendor's SDK:
+		// a transport reaches at least two different addresses
+		const reached = new Map<string, Set<string>>();
+		for (const f of this.files.values()) {
+			for (const c of f.calls) {
+				if (c.category !== PACKAGE && c.category !== RUNTIME && c.package && this.packages.some(p => p.name === c.package)) {
+					reached.set(c.package, (reached.get(c.package) ?? new Set<string>()).add(c.service));
+				}
+			}
+		}
+		const out = new Set([...reached.entries()].filter(([, s]) => s.size >= 2).map(([p]) => p));
+		this.transportCache = out;
+		return out;
+	}
+
+	/** A file's calls as the views show them: calls through a transport with no address are runtime addresses. */
+	callsIn(path: string): CallSite[] {
+		const f = this.files.get(path);
+		if (!f) {
+			return [];
+		}
+		const transports = this.transports();
+		return f.calls.map(c => c.category === PACKAGE && c.service === c.package && transports.has(c.package)
+			? { ...c, category: RUNTIME, service: runtimeName(f.path, c.function), about: `A call through ${c.package} whose address is built at runtime.` }
+			: c);
+	}
+
 	services(includeSetup = true, filter = ''): ServiceGroup[] {
 		const byName = new Map<string, ServiceGroup>();
 		for (const f of this.files.values()) {
-			for (const c of f.calls) {
+			for (const c of this.callsIn(f.path)) {
 				if (!includeSetup && c.kind !== 'call') {
 					continue;
 				}
@@ -222,7 +308,7 @@ export class Model {
 			for (const e of f.env) {
 				let v = byName.get(e.name);
 				if (!v) {
-					v = { name: e.name, reads: [], required: false };
+					v = { name: e.name, reads: [], required: false, kind: envKind(e.name) };
 					byName.set(e.name, v);
 				}
 				v.reads.push({ file: f.path, item: e });
@@ -247,9 +333,12 @@ export class Model {
 				continue;
 			}
 			// 2. named after it, as whole words: STRIPE_SECRET_KEY -> stripe, RESEND_API_KEY -> api.resend.com.
-			// At least half of the distinctive words of the name must match.
+			// At least half of the distinctive words of the name must match, and the variable's leading word must be one of
+			// them: by convention it names the vendor (AZURE_STORAGE_CONNECTION_STRING is Azure's, not google-cloud-storage's).
 			const tokens = v.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-			const matches = (w: string) => tokens.some(t => t === w || (w.length >= 5 && t.startsWith(w)) || (t.length >= 5 && w.startsWith(t)));
+			const lead = tokens.find(t => !['app', 'my', 'the', 'default', 'prod', 'dev', 'test', 'local', 'next', 'public', 'vite', 'react'].includes(t)) ?? '';
+			// a word in the variable may extend the service's (STRIPES_ -> stripe), never the reverse (GOOGLE_ is not googleapis)
+			const matches = (w: string) => tokens.some(t => t === w || (w.length >= 5 && t.startsWith(w)));
 			// on a tie, the package beats a host of the same name: OPENAI_API_KEY is for openai, not api.openai.com
 			let best: { name: string; score: number; pkg: boolean } | undefined;
 			for (const s of services) {
@@ -259,6 +348,10 @@ export class Model {
 				}
 				const hit = ws.filter(matches).length;
 				const score = hit / ws.length;
+				const leads = ws.some(w => w === lead || (w.length >= 5 && lead.startsWith(w)));
+				if (!leads) {
+					continue;
+				}
 				const pkg = s.category === PACKAGE;
 				if (hit && score >= 0.5 && (!best || score > best.score || (score === best.score && pkg && !best.pkg))) {
 					best = { name: s.name, score, pkg };

@@ -35,7 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c11";
+const CACHE_VERSION: &str = "c13";
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target", ".next", ".nuxt", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "third_party", ".git", "out", "bower_components", "Pods"];
 
@@ -184,7 +184,7 @@ fn quick_imports(lang: Lang, src: &[u8]) -> Vec<String> {
             }
         }
         Lang::Go => {
-            let re = GO.get_or_init(|| Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([\w.\-~/]+)"[ \t]*$"#).unwrap());
+            let re = GO.get_or_init(|| Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([\w.\-~/]+)"[ \t]*(?://.*)?\r?$"#).unwrap());
             out.extend(re.captures_iter(&text).map(|c| c[1].to_string()));
         }
         _ => {
@@ -239,10 +239,10 @@ fn main() {
     }
     let o = parse_args();
     let t0 = Instant::now();
-    let root = o.root.canonicalize().unwrap_or_else(|_| {
+    let root = deps::plain(o.root.canonicalize().unwrap_or_else(|_| {
         eprintln!("egresslens: no such directory {}", o.root.display());
         std::process::exit(2)
-    });
+    }));
     let _ = rayon::ThreadPoolBuilder::new().num_threads(o.threads).stack_size(16 << 20).build_global();
     let no_prefilter = std::env::var("EGRESSLENS_NO_PREFILTER").is_ok();
     let mut cache: Cache = o.cache.as_ref().and_then(|p| std::fs::read(p).ok())
@@ -310,6 +310,25 @@ fn main() {
             pkg_state.insert(key, st);
         }
     }
+    // Go: which database the project's database/sql calls reach, from the drivers it imports (usually blank: _ "github.com/lib/pq")
+    let mut sql = classify::SqlDrivers::default();
+    let mut go_pkgs: Vec<&PkgKey> = pkg_state.keys().filter(|k| k.0 == Lang::Go).collect();
+    go_pkgs.sort();
+    for (lang, spec, _) in go_pkgs {
+        if let Some((loc, s)) = resolver.summary(*lang, spec, &root) {
+            if !s.sql_drivers.is_empty() {
+                if std::env::var_os("EGRESSLENS_TRACE").is_some() {
+                    eprintln!("trace: {} registers sql drivers {:?}; network: {}, via {:?}", loc.name, s.sql_drivers, s.network, s.via);
+                }
+                sql.found = true;
+                // a driver of its own (lib/pq dials the server), not a mock or wrapper that only calls database/sql
+                if s.via.iter().any(|v| v != "database/sql") && !sql.network.iter().any(|(l, _)| l.name == loc.name) {
+                    sql.network.push((loc, s));
+                }
+            }
+        }
+    }
+    sql.network.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     let deps_ms = t_deps.elapsed().as_millis() as u64;
 
     // ---------------------------------------------------------------- phase 3: parse + classify
@@ -347,7 +366,7 @@ fn main() {
     let mut unchecked: HashMap<String, usize> = HashMap::new();
     let mut used = HashMap::new();
     {
-        let mut ctx = Ctx { resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
+        let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
         for (_, _, e) in &facts {
             let Some(f) = &e.facts else { continue };
             let r: FileResult = classify::classify(f, &mut ctx);
@@ -396,4 +415,20 @@ fn main() {
         "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
     });
     let _ = writeln!(w, "{done}");
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    /// Windows checkouts have CRLF line endings, and imports often carry a comment: neither may hide an import
+    /// (the prefilter would then skip the file, and a blank-imported database driver would go unfound).
+    #[test]
+    fn go_imports_with_crlf_and_comments() {
+        let src = "package p\r\n\r\nimport (\r\n\t\"database/sql\"\r\n\t_ \"github.com/lib/pq\" // postgres\r\n\tpi \"github.com/stripe/stripe-go/v76/paymentintent\"\r\n)\r\nimport \"github.com/acme/one\" // single\r\n";
+        let got = quick_imports(Lang::Go, src.as_bytes());
+        for want in ["database/sql", "github.com/lib/pq", "github.com/stripe/stripe-go/v76/paymentintent", "github.com/acme/one"] {
+            assert!(got.iter().any(|g| g == want), "missing {want} in {got:?}");
+        }
+    }
 }

@@ -45,6 +45,10 @@ pub struct Summary {
     /// what it reaches the network through: built-in modules or other packages ("urllib3", "net/http")
     pub via: Vec<String>,
     pub files: usize,
+    /// Go: database/sql driver names the package registers (sql.Register("postgres", ..)): a blank import of it
+    /// decides what the program's database/sql calls talk to
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sql_drivers: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +186,10 @@ pub fn target(lang: Lang, c: &Call, fields: &HashMap<String, HashMap<String, (St
 
 /// Summarise one unit (a package) from its files. `ext` answers for calls into other packages.
 /// `ext(lang, spec, path)` answers for calls into other packages.
+/// `native(file, call)` names the package's own compiled module a call goes into, when that module uses the
+/// operating system's network functions (deps.rs reads the binary): such a call counts like a built-in one.
 pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_own: &dyn Fn(&str) -> bool,
+                 native: &dyn Fn(&FileFacts, &Call) -> Option<String>,
                  ext: &mut dyn FnMut(Lang, &str, &str) -> Verdict) -> Summary {
     let mut fields: HashMap<String, HashMap<String, (String, String)>> = HashMap::new();
     for f in files {
@@ -206,7 +213,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
     let mut via: BTreeMap<String, usize> = BTreeMap::new();
     // files that reach a network package's client (boto3 -> botocore, axios -> follow-redirects)
     let mut ext_net_files: HashSet<usize> = HashSet::new();
-    struct C<'a> { file: usize, func: &'a str, t: Target, ctor: bool, seed: Option<String> }
+    struct C<'a> { file: usize, func: &'a str, t: Target, ctor: bool, seed: Option<String>, native: Option<String> }
     let mut calls: Vec<C> = vec![];
     for (i, f) in files.iter().enumerate() {
         let lang = lang_of(f);
@@ -232,7 +239,11 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
                 *via.entry(c.spec.clone().unwrap_or_default()).or_default() += 1;
             }
             let seed = matches!(t, Target::Seed).then(|| format!("{}.{}", c.spec.clone().unwrap_or_default(), c.path));
-            calls.push(C { file: i, func: c.func.as_str(), t, ctor: c.ctor, seed });
+            let native = native(f, c);
+            if native.is_some() {
+                *via.entry("compiled code".into()).or_default() += 1;
+            }
+            calls.push(C { file: i, func: c.func.as_str(), t, ctor: c.ctor, seed, native });
         }
     }
     // fixpoint over (file, qual) definitions
@@ -301,10 +312,10 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
         for c in &calls {
             // constructing a client isn't a network call: it mustn't make the constructor's caller "network"
             // (otherwise every __init__ that builds an http client would, by name, taint all __init__s)
-            if c.func == "<module>" || c.ctor && !matches!(c.t, Target::Seed) || net_defs.contains(&(c.file, c.func.to_string())) {
+            if c.func == "<module>" || c.ctor && !matches!(c.t, Target::Seed) && c.native.is_none() || net_defs.contains(&(c.file, c.func.to_string())) {
                 continue;
             }
-            let hit = match &c.t {
+            let hit = c.native.is_some() || match &c.t {
                 Target::Seed => true,
                 Target::External(spec, path) => ext_memo.get(&(spec.clone(), path.clone())) == Some(&Verdict::Net),
                 Target::Method(m) => unknown_receiver_net(m, &net_method_count),
@@ -342,7 +353,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
             };
             if hit {
                 net_defs.insert((c.file, c.func.to_string()));
-                let reason = match &c.t {
+                let reason = if let Some(m) = &c.native { format!("{m} (compiled, uses the network)") } else { match &c.t {
                     Target::Seed => format!("{} (built-in)", c.seed.clone().unwrap_or_default()),
                     Target::External(spec, path) => format!("{spec}.{path}"),
                     Target::Method(m) => format!("?.{m}"),
@@ -350,7 +361,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
                     Target::Own(n, o) => o.as_ref().map(|o| format!("{o}.{n}")).unwrap_or(n.clone()),
                     Target::Function(n) => n.clone(),
                     Target::Ignore => String::new(),
-                };
+                } };
                 why.entry(c.func.to_string()).or_insert(reason);
                 if let Some(d) = def_index.get(&(c.file, c.func)) {
                     if d.class.is_some() && d.class.as_deref() != Some(d.name.as_str()) {
@@ -477,8 +488,11 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
     let mut methods: HashSet<String> = class_methods.iter().map(|(c, m)| format!("{c}.{m}")).collect();
     methods.extend(inherited_pairs);
     let net_pairs: HashSet<String> = net_class_methods.iter().map(|(c, m)| format!("{c}.{m}")).collect();
+    let mut sql_drivers: Vec<String> = files.iter().flat_map(|f| f.sql_drivers.iter().cloned()).collect();
+    sql_drivers.sort();
+    sql_drivers.dedup();
     Summary { network, centric, net_funcs, net_methods, net_classes, defined, classes, net_factories, reexports, why, methods, net_pairs,
-        hosts: top(hosts, 5), via: top(via, 4), files: files.len() }
+        hosts: top(hosts, 12), via: top(via, 4), files: files.len(), sql_drivers }
 }
 
 /// What does calling `path` inside a summarised package do? `None`: the name is re-exported from

@@ -4,6 +4,17 @@ go/notify.go:15 api.twilio.com [call] via request object
 go/notify.go:20 env STRIPE_KEY via os.Getenv
 go/notify.go:22 stripe/stripe-go [call] via package
 go/notify.go:32 aws/aws-sdk-go-v2/service/sqs [call] via package
+go/store.go:17 lib/pq [client setup] via database driver
+go/store.go:21 lib/pq [call] via database driver
+go/store.go:26 lib/pq [call] via database driver
+go/store.go:32 lib/pq [call] via database driver
+go/store.go:36 lib/pq [call] via database driver
+go/store.go:39 lib/pq [call] via database driver
+go/store.go:44 lib/pq [call] via database driver
+go/webhooks.go:16 config.Endpoint [client setup] via configuration
+go/webhooks.go:17 config.Endpoint [call] via configuration
+go/webhooks.go:23 address decided at runtime in WebhookClient [client setup] via built-in network call
+go/webhooks.go:24 address decided at runtime in WebhookClient [call] via built-in network call
 py/billing.py:10 env OPENAI_API_KEY via settings field (has default)
 py/billing.py:14 httpx [client setup] via package
 py/billing.py:15 boto3 [client setup] via package
@@ -20,6 +31,14 @@ py/billing.py:43 env ACMEPAY_KEY via os.environ
 py/billing.py:45 mathy [call] via package
 py/billing.py:50 httpx [client setup] via package
 py/billing.py:51 api.openai.com [call] via URL argument
+py/billing.py:62 httpx [client setup] via package
+py/billing.py:63 settings.LEDGER_API_BASE [client setup] via configuration
+py/billing.py:66 settings.WEBHOOKS_BASE_URL [call] via configuration
+py/billing.py:69 settings.LEDGER_API_BASE [call] via configuration
+py/billing.py:72 settings.WEBHOOKS_BASE_URL [call] via configuration
+py/billing.py:73 httpx [call] via package
+py/billing.py:77 address decided at runtime in billing.py [call] via built-in network call
+py/billing.py:82 acmerpc [call] via package
 py/billing.py:9 env STRIPE_API_KEY via settings field
 web/api.ts:10 @aws-sdk/client-s3 [client setup] via package
 web/api.ts:10 env VITE_REGION via import.meta.env

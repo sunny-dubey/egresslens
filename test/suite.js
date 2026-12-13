@@ -20,11 +20,22 @@ exports.run = async function () {
 	const top = () => api.services.getChildren().filter(n => n.group);
 	const labels = top().map(n => api.services.getTreeItem(n).label);
 	console.log('services:', labels.join(' | '));
-	for (const s of ['stripe', 'openai', 'httpx', 'boto3', '@aws-sdk/client-s3', 'resend', 'acmepay', 'mathy', '@acme/weather-sdk',
-		'api.razorpay.com', 'api.openai.com', 'api.twilio.com', 'aws/aws-sdk-go-v2/service/sqs', 'stripe/stripe-go', 'API_BASE']) {
+	for (const s of ['stripe', 'openai', 'boto3', '@aws-sdk/client-s3', 'resend', 'acmepay', 'mathy', '@acme/weather-sdk',
+		'api.razorpay.com', 'api.openai.com', 'api.twilio.com', 'aws/aws-sdk-go-v2/service/sqs', 'stripe/stripe-go', 'API_BASE',
+		'lib/pq', 'acmerpc', 'config.Endpoint', 'settings.WEBHOOKS_BASE_URL', 'settings.LEDGER_API_BASE',
+		'address decided at runtime in WebhookClient', 'address decided at runtime in billing.py']) {
 		assert.ok(labels.includes(s), `missing ${s}`);
 	}
-	assert.strictEqual(labels[labels.length - 1], 'API_BASE', 'addresses from configuration come after named destinations');
+	// httpx is only how the code reaches those addresses: a route, not a destination
+	assert.ok(!labels.includes('httpx'), 'a transport is not a destination');
+	assert.ok(labels.includes('address decided at runtime in Billing'), 'httpx calls without a known address');
+	// named destinations, then addresses from configuration, then addresses decided at runtime
+	const rank = { 'address from config': 1, 'address decided at runtime': 2 };
+	const ranks = top().map(n => rank[n.group.category] ?? 0);
+	assert.deepStrictEqual(ranks, [...ranks].sort(), 'named first, configuration next, runtime last');
+	assert.ok(!labels.includes('database/sql'), 'database/sql is named after the driver the project registers');
+	const pq = api.services.getTreeItem(top().find(n => n.group.name === 'lib/pq'));
+	assert.match(pq.tooltip.value, /Postgres driver/, 'the driver\'s own package doc');
 	console.log('message:', api.services.view.message);
 	assert.match(api.services.view.message, /talks to \d+ named destinations/);
 
@@ -55,7 +66,7 @@ exports.run = async function () {
 	assert.ok(names('boto3').includes('BUCKET'), 'BUCKET passed to the boto3 call');
 	assert.ok(names('acmepay').includes('ACMEPAY_KEY'), 'ACMEPAY_KEY passed to acmepay');
 	assert.ok(names('resend').includes('RESEND_API_KEY'), 'RESEND_API_KEY named after resend');
-	assert.ok(names('Other settings with a default').includes('LOG_LEVEL'), 'LOG_LEVEL is optional');
+	assert.ok(names('Switches and tuning').includes('LOG_LEVEL'), 'LOG_LEVEL is a switch: optional');
 	const all = groups.flatMap(n => n.vars);
 	const v = name => all.find(x => x.name === name);
 	assert.strictEqual(v('STRIPE_SECRET_KEY').documented, true);
@@ -93,11 +104,17 @@ exports.run = async function () {
 	assert.match(md, /\| \*\*stripe\*\* \(package\) \|/);
 	assert.match(md, /## Addresses from configuration/);
 	assert.match(md, /## Needed to run locally/);
+	assert.match(md, /- `WebhookClient`: 2 call\(s\)/, 'runtime calls grouped by where the address is decided');
 
 	// 8. decisions: usage profile, overlaps, the brief
 	const brief = api.brief();
 	console.log(brief.split('## Possible overlaps')[1]?.split('## Each')[0]?.trim());
 	assert.match(brief, /\*\*openai \+ api\.openai\.com\*\* \(same destination\)/);
+	// clusters: things that belong together, from evidence only, the same every time
+	const cl = api.clusters();
+	console.log('clusters:', cl.map(c => `${c.name} [${c.members.join(', ')}] (${c.why})`).join(' | '));
+	assert.ok(cl.some(c => c.members.includes('openai') && c.members.includes('api.openai.com')), 'openai and its address group together');
+	assert.deepStrictEqual(api.clusters(), cl, 'same clusters twice');
 	assert.doesNotMatch(brief, /openai \+ httpx/, 'a package the code uses to call URLs is a transport, not an overlap');
 	assert.match(brief, /\| \*\*stripe\*\*[^|]*\| package \|[^|]*\| PaymentIntent\.create/);
 	assert.match(brief, /### aws\/aws-sdk-go-v2\/service\/sqs\n\nPackage sqs provides the API client for Amazon SQS/);

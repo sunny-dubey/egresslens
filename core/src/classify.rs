@@ -78,7 +78,47 @@ fn host_category(h: &str) -> &'static str {
     }
 }
 
+/// The database/sql drivers the project registers by importing them, found from each driver's own
+/// `sql.Register` call: what its database/sql calls talk to.
+#[derive(Default)]
+pub struct SqlDrivers {
+    /// registered drivers whose code reaches the network (lib/pq, pgx), by name
+    pub network: Vec<(crate::deps::Located, std::sync::Arc<graph::Summary>)>,
+    /// some registered driver was found: when none reaches the network, the database is local (an embedded SQLite)
+    pub found: bool,
+}
+
+/// An address nobody can name before the code runs, grouped by where it's decided: the type or class the call
+/// is in ("address decided at runtime in WebhookDeliveryWorker"), else the file ("... in video.py").
+pub fn runtime_name(path: &str, func: &str) -> String {
+    let owner = func.split_once('.').map(|(o, _)| o).filter(|o| o.chars().next().map(|ch| ch.is_ascii_uppercase()).unwrap_or(false));
+    let owner = owner.unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
+    format!("{RUNTIME} in {owner}")
+}
+
+/// What the project's database/sql calls talk to: (service, about, homepage). None when every registered driver
+/// is local (an embedded SQLite), so they aren't network calls at all.
+fn database(ctx: &mut Ctx) -> Option<(String, String, String)> {
+    const SQL: &str = "database/sql";
+    match ctx.sql.network.as_slice() {
+        [(loc, sum)] => {
+            ctx.used.entry(loc.name.clone()).or_insert_with(|| (loc.clone(), sum.clone(), 0)).2 += 1;
+            let about = if loc.meta.summary.is_empty() { "A database driver for Go's database/sql.".into() } else { loc.meta.summary.clone() };
+            Some((loc.name.clone(), about, loc.meta.homepage.clone()))
+        }
+        [] if ctx.sql.found => None,
+        [] => Some((SQL.into(), "A database reached through Go's database/sql. No registered driver is installed, so which database \
+            it is isn't known.".into(), String::new())),
+        many => {
+            let names: Vec<&str> = many.iter().map(|(l, _)| l.name.as_str()).collect();
+            Some((SQL.into(), format!("A database reached through Go's database/sql. The project registers several drivers that use \
+                the network: {}.", names.join(", ")), String::new()))
+        }
+    }
+}
+
 pub struct Ctx<'a> {
+    pub sql: &'a SqlDrivers,
     pub resolver: &'a mut Resolver,
     pub project: &'a Project,
     pub root: &'a Path,
@@ -109,7 +149,25 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
             line: c.line, col: c.col, end_line: c.end_line, end_col: c.end_col, function: c.func.clone(), symbol: symbol.clone(),
             package, service, category: category.into(), about, homepage: String::new(), hosts: vec![], via: via.into(), kind: kind.into(),
         };
-        match graph::target(lang, c, &fields, &is_own) {
+        let target = match graph::target(lang, c, &fields, &is_own) {
+            // `from google import genai`: the package is google.genai, not the shared google namespace
+            Target::External(spec, path) => {
+                let (spec, path) = ctx.resolver.split_namespace(lang, &spec, &path);
+                Target::External(spec, path)
+            }
+            t => t,
+        };
+        match target {
+            Target::Seed if c.spec.as_deref() == Some("database/sql") => {
+                // named after the driver the project registers; database/sql itself is only the interface
+                let Some((service, about, homepage)) = database(ctx) else { continue };
+                let mut site = base(service, "package", about, "database driver", "database/sql".into());
+                site.homepage = homepage;
+                if matches!(c.path.as_str(), "Open" | "OpenDB") {
+                    site.kind = "client setup".into(); // sql.Open only prepares a pool; queries connect
+                }
+                out.push(site);
+            }
             Target::Seed => {
                 let module = c.spec.clone().unwrap_or_default();
                 let site = if let Some(h) = &c.url_host {
@@ -126,13 +184,28 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
                 } else if let Some(cfg) = &c.cfg {
                     base(cfg.clone(), "address from config", format!("The address comes from configuration: {cfg}."), "configuration", module)
                 } else {
-                    base(RUNTIME.into(), RUNTIME, "A network call whose address is built at runtime.".into(), "built-in network call", module)
+                    base(runtime_name(&f.path, &c.func), RUNTIME, "A network call whose address is built at runtime.".into(), "built-in network call", module)
                 };
                 out.push(site);
             }
             Target::External(spec, path) => match ctx.resolver.verdict(lang, &spec, &path, &from) {
                 v @ (Verdict::Net | Verdict::Client) => {
                     let Some((loc, sum)) = ctx.resolver.summary(lang, &spec, &from) else { continue };
+                    // Go: a query builder, wrapper or mock that reaches the network only through database/sql (squirrel, sqlx)
+                    // talks to the same database as database/sql itself
+                    if lang == Lang::Go && !sum.via.is_empty() && sum.via.iter().all(|x| x == "database/sql") {
+                        if !sum.sql_drivers.is_empty() {
+                            continue; // it opens a driver of its own that doesn't use the network (go-sqlmock's mock database)
+                        }
+                        let Some((service, about, homepage)) = database(ctx) else { continue };
+                        let mut site = base(service, "package", about, "database driver", loc.name.clone());
+                        site.homepage = homepage;
+                        if v == Verdict::Client {
+                            site.kind = "client setup".into();
+                        }
+                        out.push(site);
+                        continue;
+                    }
                     let e = ctx.used.entry(loc.name.clone()).or_insert_with(|| (loc.clone(), sum.clone(), 0));
                     e.2 += 1;
                     // the destination is the most useful name when the code shows it; a package with its own

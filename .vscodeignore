@@ -13,3 +13,4 @@ tsconfig.json
 .github/**
 media/icon.svg
 CLAUDE.md
+.claude/**

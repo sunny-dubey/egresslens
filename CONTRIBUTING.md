@@ -25,6 +25,8 @@ test/                    runs the extension inside VS Code against the fixtures
    - calls a network function or method of the same package (resolved through `self`, class bases, `self.x = obj.method` aliases, imports and bindings);
    - or calls into another package whose summary says so.
    
+   - or (Python) calls into the package's own compiled module, when that binary names the OS `connect` and `getaddrinfo` (`deps.rs`, `links_network`).
+   
    Calls into packages that are only optional extras (`pydantic[email]`) don't count. A package is *centric* when a quarter of its code touches the network; names it creates at runtime (motor's `find`, boto3's `put_object`) count only for centric packages.
 3. **Verdicts** (`graph.rs`, `query`): calling `path` in a package gives `Net` (talks), `Client` (constructs a client), or `NotNet`. Chains through results (`resp.headers.get`) aren't calls to the package.
 4. **Naming** (`classify.rs`), in order:
@@ -32,8 +34,10 @@ test/                    runs the extension inside VS Code against the fixtures
    2. the URL of the request object;
    3. the package, when it has hosts of its own;
    4. the only URL in the same function;
-   5. a configuration name;
+   5. a configuration name: in the arguments, or carried by a variable, client or request built from one (`extract.rs`, `cfg_expr`, `remember_cfg`); a response doesn't carry it on;
    6. the package.
+   
+   Go's `database/sql` is named after the driver the project imports (`main.rs` collects each imported package's `sql.Register` names; `classify.rs`, `database`). Calls with no name at all are grouped by their type or file (`runtime_name`).
 
 Debugging aids:
 

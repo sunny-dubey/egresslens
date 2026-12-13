@@ -1,12 +1,13 @@
 // "Copy onboarding notes": the findings as Markdown, ready for a README or a first-week doc.
-import { CONFIG, Model, RUNTIME } from './model';
+import { CONFIG, Model, mustSet, RUNTIME } from './model';
 
 export function onboardingNotes(model: Model, project: string): string {
 	const groups = model.services();
 	const env = model.envVars();
 	const named = groups.filter(g => g.named);
 	const config = groups.filter(g => g.category === CONFIG);
-	const runtime = groups.find(g => g.category === RUNTIME);
+	// grouped by where the address is decided: "address decided at runtime in WebhookDeliveryWorker"
+	const runtime = groups.filter(g => g.category === RUNTIME);
 	const link = (file: string, line: number) => `[${file}:${line}](${file}#L${line})`;
 	const out: string[] = [];
 	out.push(`# What ${project} talks to over the network`, '');
@@ -30,14 +31,16 @@ export function onboardingNotes(model: Model, project: string): string {
 		}
 		out.push('');
 	}
-	if (runtime) {
+	if (runtime.length) {
+		const calls = runtime.reduce((n, g) => n + g.sites.length, 0);
 		out.push('## Calls whose address is decided at runtime', '');
-		out.push(`${runtime.sites.length} call(s) through built-in network functions, in ${runtime.files.length} file(s):`, '');
-		for (const f of runtime.files.slice(0, 15)) {
-			out.push(`- ${f}`);
+		out.push(`${calls} call(s) through built-in network functions, by where the address is decided:`, '');
+		for (const g of runtime.slice(0, 15)) {
+			const where = g.name.startsWith(`${RUNTIME} in `) ? g.name.slice(RUNTIME.length + 4) : g.name;
+			out.push(`- \`${where}\`: ${g.sites.length} call(s), e.g. ${link(g.sites[0].file, g.sites[0].item.line)}`);
 		}
-		if (runtime.files.length > 15) {
-			out.push(`- … ${runtime.files.length - 15} more`);
+		if (runtime.length > 15) {
+			out.push(`- … ${runtime.length - 15} more`);
 		}
 		out.push('');
 	}
@@ -46,8 +49,8 @@ export function onboardingNotes(model: Model, project: string): string {
 		out.push(`These packages weren't installed when the notes were made, so they weren't checked: ${model.unchecked.map(u => `\`${u.name}\``).join(', ')}.`, '');
 	}
 	if (env.length) {
-		const required = env.filter(v => v.required);
-		const optional = env.filter(v => !v.required);
+		const required = env.filter(mustSet);
+		const optional = env.filter(v => !mustSet(v));
 		out.push('## Needed to run locally', '');
 		const line = (v: typeof env[number]) => {
 			const r = v.reads[0];
@@ -55,11 +58,11 @@ export function onboardingNotes(model: Model, project: string): string {
 			return `- \`${v.name}\`${v.service ? ` (${v.service})` : ''}${doc}: read in ${r.file}:${r.item.line}${v.reads.length > 1 ? ` and ${v.reads.length - 1} other place(s)` : ''}`;
 		};
 		if (required.length) {
-			out.push(`**No default in the code (${required.length})**: set these to run the parts that use them.`, '');
+			out.push(`**Keys and addresses with no default (${required.length})**: set these to run the parts that use them.`, '');
 			out.push(...required.map(line), '');
 		}
 		if (optional.length) {
-			out.push(`**Have a default (${optional.length})**: optional to get started.`, '');
+			out.push(`**Switches, tuning, and settings with a default (${optional.length})**: optional to get started.`, '');
 			out.push(...optional.slice(0, 40).map(line));
 			if (optional.length > 40) {
 				out.push(`- … ${optional.length - 40} more`);
