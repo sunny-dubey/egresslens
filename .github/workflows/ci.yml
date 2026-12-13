@@ -75,6 +75,9 @@ jobs:
         with: { path: dist, merge-multiple: true }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # downloadable packages first, so a marketplace problem never blocks them
+      - uses: softprops/action-gh-release@v2
+        with: { files: "dist/*.vsix" }
       - name: VS Code Marketplace
         env: { VSCE_PAT: "${{ secrets.VSCE_PAT }}" }
         run: |
@@ -84,8 +87,10 @@ jobs:
         env: { OVSX_PAT: "${{ secrets.OVSX_PAT }}" }
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT not set; skipping Open VSX"; exit 0; fi
-          # first release: claim the namespace (fails harmlessly once it exists)
-          npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT" || echo "namespace already exists"
+          # fail early, with the real reason, if the token is wrong
+          npx --yes ovsx verify-pat -p "$OVSX_PAT" || { echo "::error::OVSX_PAT is not a valid Open VSX token"; exit 1; }
+          # first release: claim the namespace; say why if that fails, instead of guessing
+          if ! out=$(npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT" 2>&1); then
+            echo "$out" | grep -qi "already exists" && echo "namespace sunny-dubey already exists" || { echo "$out"; exit 1; }
+          fi
           for f in dist/*.vsix; do npx --yes ovsx publish "$f" -p "$OVSX_PAT"; done
-      - uses: softprops/action-gh-release@v2
-        with: { files: "dist/*.vsix" }
