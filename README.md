@@ -1,16 +1,69 @@
 # EgressLens
 
+[![Open VSX](https://img.shields.io/open-vsx/v/sunny-dubey/egresslens?label=Open%20VSX)](https://open-vsx.org/extension/sunny-dubey/egresslens)
+[![Downloads](https://img.shields.io/open-vsx/dt/sunny-dubey/egresslens)](https://open-vsx.org/extension/sunny-dubey/egresslens)
+[![CI](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml/badge.svg)](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **See what your code talks to over the network: which services and packages, what each is used for, where they overlap, and what you need to run it.**
 
-You've just opened a project you don't know. Before changing anything, you want to know what it talks to. Does it take payments? Call an LLM? Store files somewhere? Send email? And which keys will you need to run it locally?
+Projects today are mostly glue: a language, a database or two, a few LLM providers and a handful of third-party APIs. EgressLens reads the code, and the source of the packages it uses, and tells you everything it reaches over the network. It needs no list of known services, sends nothing anywhere, and gives the same answer every time.
 
-EgressLens answers that the moment you open the project, from the code itself.
+![The EgressLens overview for Notifuse, an open-source email platform: a map of its code on the left and what it talks to on the right, with the Notifuse addresses grouped together](media/screenshot-overview.png)
+
+*The overview for [Notifuse](https://github.com/Notifuse/notifuse), an open-source email platform: Postgres through lib/pq, Postmark, Mailgun, Mailjet, SES, SMTP and its own APIs.*
+
+## Install
+
+**VSCodium, Cursor, Windsurf, Gitpod, Eclipse Theia** and other editors that use [Open VSX](https://open-vsx.org/extension/sunny-dubey/egresslens): search for **EgressLens** in the Extensions view, or run
+
+```bash
+codium --install-extension sunny-dubey.egresslens   # or: cursor --install-extension …
+```
+
+**VS Code** (1.100 or later): download the file for your platform from the [latest release](https://github.com/sunny-dubey/egresslens/releases/latest) and install it. On an Apple Silicon Mac:
+
+```bash
+gh release download -R sunny-dubey/egresslens --pattern 'egresslens-darwin-arm64.vsix' --clobber
+code --install-extension egresslens-darwin-arm64.vsix --force
+```
+
+Other platforms: `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`. Or use **Extensions: Install from VSIX…** in the Command Palette.
+
+**From source** (Node 20+ and a Rust toolchain):
+
+```bash
+git clone https://github.com/sunny-dubey/egresslens && cd egresslens
+npm ci && npm run build:core
+npx @vscode/vsce package -o egresslens.vsix
+code --install-extension egresslens.vsix --force
+```
+
+Open a project and the scan starts by itself. The overview opens on the first scan; after that, click **EgressLens** in the status bar.
+
+For the best results, install the project's dependencies first (`.venv`, `node_modules`, `go mod download`): EgressLens reads them to tell a network call from an ordinary one. What isn't installed is listed as *not checked*, never guessed.
+
+## Ways to use it
+
+**Your first hour in a new codebase.** Open the overview before reading any code. In one page you see what the project depends on at runtime, which parts of the code talk to what, and which files to read first. Click a service to see every call site.
+
+**Getting it running locally.** *Needed to run locally* lists the keys and addresses the code reads with no default: the ones you have to get from someone before it starts. It also shows the ones missing from `.env.example`. **Copy onboarding notes** turns that into Markdown for a README or a first-week doc.
+
+**Every day, while you code.** The labels above each line (`→ stripe`, `→ api.postmarkapp.com · HTTP API`) show when the code you're reading or writing leaves the machine. Saving a file rescans just that file, so a new SDK or URL shows up straight away.
+
+**Reviewing a change.** Before approving a pull request, check the sidebar for destinations you didn't expect: a new third-party API, a raw HTTP call next to an SDK for the same service, a key nobody documented.
+
+**Deciding about your stack.** Which LLM providers do we actually use, and for what? Do we need both `motor` and `pymongo`? How much code would replacing the email provider touch? The service pages, *How deep it goes* and *Possible overlaps* answer that with evidence. **Export stack brief** writes it all up for a design doc or an architecture review.
+
+**Privacy and security reviews.** For a data-flow inventory, a vendor or subprocessor list, or a threat model, the overview is the list of every third party the code can send data to, with the line where it happens.
+
+**Outside the editor.** The scanner is a standalone binary (`bin/egresslens` in the extension, or `core/` built from source). `egresslens scan <folder>` prints one JSON object per line, so you can script it. The output format isn't stable yet.
 
 ## What you get
 
 **Overview page**: opens the first time you scan a project, or any time from the status bar.
 - **Summary**: what the project talks to.
-- **Map**: your project in the middle, everything it talks to around it.
+- **Map**: the parts of your code on the left, everything they talk to on the right, with lines weighted by calls. Things that belong together sit in one box, and every box says why: addresses on the same site (`googleapis.com`), packages built on each other (`motor` on `pymongo`), look-alike SDKs (`openai` and `anthropic`), packages that share a topic. Scroll to zoom, click a box to zoom onto it, click anything to see what it's connected to, double-click a service for its page. The layout is computed, not random, so the same project always draws the same map.
 - **Keys you need**, with the line where each one is read.
 - **Where to start reading**: the files that touch the most services.
 - **Service pages**: one per service or package, with its description and homepage, the hosts it connects to, how it reaches the network, its settings, and every call site.
@@ -30,8 +83,8 @@ This project talks to 14 named destinations, plus 1 whose address comes from con
 Expand any entry to see its files and exact lines, and click to jump there. You can also filter the list, or group it by kind.
 
 **Needed to run locally**: the environment variables the code reads.
-- Grouped under what they configure (`STRIPE_SECRET_KEY` → stripe).
-- Split into variables with and without a default.
+- Sorted by what they are: **secrets** (`STRIPE_SECRET_KEY`), **addresses** (`MONGODB_URI`, `LEDGER_API_BASE`), **switches and tuning** (`LOG_LEVEL`, `FEATURE_X_ENABLED`, `MAX_RETRIES`) and other settings. Only secrets and addresses without a default count as *must be set*; switches are optional and folded away.
+- Grouped under the service they configure, when the variable's first word names it (`STRIPE_SECRET_KEY` → stripe, `MONGODB_URI` → motor).
 - Flagged when they're missing from `.env.example`.
 
 **Inline labels**: above every line that leaves the machine, for example `→ stripe`, `⚙ client for httpx` or `→ api.razorpay.com · HTTP API`.
@@ -40,7 +93,7 @@ Expand any entry to see its files and exact lines, and click to jump there. You 
 
 ## Deciding about your stack
 
-Projects today are mostly glue: a language, a database, a few LLM providers and a handful of third-party APIs. EgressLens keeps track of all of them so you can decide what to keep, replace or merge.
+EgressLens keeps track of every service the project uses, so you can decide what to keep, replace or merge.
 
 - **What each one is used for.** A service's page lists the API calls the code makes, most used first: `AsyncOpenAI.responses.create ×3`, `Customer.create`, `AsyncIOMotorClient.find_one ×6`. It also shows which parts of the project use it.
 - **How deep it goes.** Each service is marked as:
@@ -71,6 +124,8 @@ EgressLens has no catalog of known services. It reads the packages your project 
    - otherwise the package itself, with the description from its metadata and the hosts its code connects to.
    
    An address nobody can name before the code runs is grouped by where it's decided: *address decided at runtime in WebhookDeliveryWorker*.
+
+   A package the code uses only as a way to call URLs (`httpx`, `requests`, `fetch`) is a route, not a destination: its calls are listed under the address they reach.
 
 So it works for any repository, including the SDK nobody has heard of and your company's internal client.
 
@@ -120,4 +175,29 @@ MIT licensed, built only on open-source components:
 - tree-sitter and its official grammars;
 - ripgrep's `ignore` crate;
 - rayon, regex and serde;
-- ureq, flate2, tar and zip for the optional downloads.
+- ureq, flate2, tar and zip for the optional downloads;
+- [Cytoscape.js](https://js.cytoscape.org) (MIT) to draw the map, bundled with the extension: the overview loads nothing from the network.
+
+## Contributing
+
+Issues and pull requests are welcome. Good first contributions:
+- a network function a language's standard library has that EgressLens doesn't know yet (the seeds in `core/src/lang.rs`);
+- a pattern of code it doesn't follow yet: open an issue with a few lines that reproduce it;
+- wrong or missing results on a public repository: the repository and the line help most.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how detection works and where each part lives. Before opening a pull request:
+
+```bash
+cd core && cargo test --release
+cd .. && npm run compile && npx eslint src && npm test
+```
+
+The project's rules: no language models, deterministic output, no list of known services, and open-source dependencies only.
+
+## Security
+
+Please report security problems privately through **Report a vulnerability** on the repository's [Security tab](https://github.com/sunny-dubey/egresslens/security), not in a public issue.
+
+## License
+
+[MIT](LICENSE). Licences of the software bundled with the extension are in [ThirdPartyNotices.md](ThirdPartyNotices.md).
