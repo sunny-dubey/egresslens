@@ -11,6 +11,16 @@ fn fixtures_match_expected() {
     let mut rows = vec![];
     for line in String::from_utf8(out.stdout).unwrap().lines() {
         let d: serde_json::Value = serde_json::from_str(line).unwrap();
+        if d["type"] == "deps" {
+            // calls into installed packages the catalog doesn't know, found by scanning those packages
+            for (path, calls) in d["calls"].as_object().unwrap() {
+                for c in calls.as_array().unwrap() {
+                    rows.push(format!("{}:{} {} [{}] via {}", path, c["line"], c["service"].as_str().unwrap(),
+                                      c["kind"].as_str().unwrap(), c["via"].as_str().unwrap()));
+                }
+            }
+            continue;
+        }
         if d["type"] != "file" {
             continue;
         }

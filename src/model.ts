@@ -35,6 +35,13 @@ export interface FileResult {
 }
 
 export const UNKNOWN = 'HTTP / network (destination not in code)';
+export const UNLISTED = 'SDK not in catalog';
+
+export interface DepsMessage {
+	packages: { name: string; ecosystem: string; network: boolean; centric: boolean; services: string[]; clients: string[]; calls: number }[];
+	calls: Record<string, CallSite[]>;
+	unchecked: { name: string; calls: number }[];
+}
 const GENERIC_CATEGORIES = new Set(['HTTP API', 'internal service', 'network client']);
 
 export interface Located<T> { file: string; item: T }
@@ -71,6 +78,20 @@ export class Model {
 	scanning = false;
 	/** names from .env.example-style files; undefined if the project has none */
 	documented: Set<string> | undefined;
+	/** third-party packages whose source wasn't installed, so the dependency scan couldn't check them */
+	unchecked: { name: string; calls: number }[] = [];
+
+	/** Calls found by scanning installed dependencies the catalog doesn't know. */
+	addDeps(msg: DepsMessage, full: boolean): void {
+		if (full) {
+			this.unchecked = msg.unchecked;
+		}
+		for (const [path, calls] of Object.entries(msg.calls)) {
+			const f = this.files.get(path) ?? { path, lang: '', calls: [], env: [] };
+			f.calls = [...f.calls.filter(c => c.via !== 'dependency scan'), ...calls].sort((a, b) => a.line - b.line);
+			this.files.set(path, f);
+		}
+	}
 
 	clear(): void {
 		this.files.clear();
@@ -116,7 +137,8 @@ export class Model {
 			g.sites.sort((a, b) => a.file.localeCompare(b.file) || a.item.line - b.item.line);
 		}
 		// named services first (most used first), then raw hosts, internal services, and unknown destinations last
-		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2 : g.known ? 0 : 1;
+		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2
+			: g.category === UNLISTED ? 0.5 : g.known ? 0 : 1;
 		// within a rank: services the code actually calls before ones it only sets up or mentions
 		return [...byName.values()].sort((a, b) => rank(a) - rank(b) || Number(b.calls > 0) - Number(a.calls > 0)
 			|| b.calls - a.calls || b.sites.length - a.sites.length || a.name.localeCompare(b.name));

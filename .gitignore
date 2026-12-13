@@ -4,3 +4,4 @@ node_modules
 *.vsix
 core/target/
 bin/
+!core/tests/fixtures/**/node_modules/

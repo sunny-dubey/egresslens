@@ -38,6 +38,7 @@ TypeScript, JavaScript, Python and Go. More languages are added as small spec fi
 A native scanner (Rust + [tree-sitter](https://tree-sitter.github.io/)) reads your source code. It never runs it, and it never sends anything anywhere: everything stays on your machine.
 
 - It reads the syntax of each file, follows imports and simple assignments (`stripe = new Stripe(key)`, `self.s3 = boto3.client("s3")`, `c := s3.NewFromConfig(cfg)`), and recognises 80+ services by their SDK, by the client they create, or by URLs in the code.
+- **SDKs it has never heard of are still found.** When your code calls a third-party package that isn't in the catalog, EgressLens reads that package's installed source (`node_modules`, your Python `.venv`, Go's module cache) and checks whether it makes network calls. A package built around an HTTP client counts fully; for any other package, only calls into the parts that actually make network calls count (`jwt.PyJWKClient` yes, `numpy.array` no). Packages that aren't installed are listed as "couldn't be checked", never guessed.
 - Every finding says **how it was recognised** (hover it): from the library, from the URL it calls, or *probably* from a URL nearby. Calls whose address is built at runtime are listed honestly as "destination not in code" rather than guessed.
 - It doesn't understand types, so a client handed through several layers of your own code may be missed. Test files are skipped by default (they usually call mocks); turn on `egresslens.includeTests` to include them.
 
@@ -57,6 +58,7 @@ Results stream in as files finish, and saving a file rescans only that file.
 |---|---|---|
 | `egresslens.includeTests` | `false` | Also scan test files |
 | `egresslens.codeLens` | `true` | Show the service above each line |
+| `egresslens.pythonSitePackages` | | Python `site-packages` to check unknown packages in, if the environment isn't `.venv` / `venv` / `env` |
 
 ## Open source
 

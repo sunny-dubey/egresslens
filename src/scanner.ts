@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import * as vscode from 'vscode';
-import { FileResult, Model } from './model';
+import { DepsMessage, FileResult, Model } from './model';
 
 const EXE = process.platform === 'win32' ? 'egresslens.exe' : 'egresslens';
 
@@ -49,8 +49,13 @@ export class Scanner {
 
 	private run(extra: string[], _onStart: () => void): Promise<void> {
 		const args = ['scan', this.root, '--cache', this.cacheFile, ...extra];
-		if (vscode.workspace.getConfiguration('egresslens').get<boolean>('includeTests')) {
+		const config = vscode.workspace.getConfiguration('egresslens');
+		if (config.get<boolean>('includeTests')) {
 			args.push('--tests');
+		}
+		const site = config.get<string>('pythonSitePackages');
+		if (site) {
+			args.push('--python-site', site);
 		}
 		const started = Date.now();
 		return new Promise(resolve => {
@@ -74,6 +79,9 @@ export class Scanner {
 				}
 				if (msg.type === 'file') {
 					this.model.set(msg as FileResult);
+					refresh();
+				} else if (msg.type === 'deps') {
+					this.model.addDeps(msg as unknown as DepsMessage, extra.length === 0);
 					refresh();
 				} else if (msg.type === 'done' && extra.length === 0) {
 					const d = msg as { files: number; parsed: number; ms: number };

@@ -34,3 +34,12 @@ def summarize(text):
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/XXX"
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "info")
+
+import acmepay
+import mathy
+
+
+def settle(amount):
+    acmepay.AcmePay(os.environ["ACMEPAY_KEY"]).charge(amount)   # unknown SDK, network-centric
+    total = mathy.add(amount, 1)                                  # in-process: not a network call
+    return mathy.fetch_table("rates"), total                     # the one function that downloads

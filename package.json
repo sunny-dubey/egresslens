@@ -150,6 +150,11 @@
      "type": "string",
      "default": "",
      "description": "Path to an egresslens core binary (for development). Empty: use the bundled one."
+    },
+    "egresslens.pythonSitePackages": {
+     "type": "string",
+     "default": "",
+     "description": "Python site-packages folder to check unknown packages in, if the project's environment isn't in .venv / venv / env (e.g. a Poetry or conda environment)."
     }
    }
   }

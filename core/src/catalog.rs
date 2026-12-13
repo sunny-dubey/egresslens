@@ -25,6 +25,10 @@ struct RawService {
 struct RawCatalog {
     services: Vec<RawService>,
     network_clients: HashMap<String, Vec<String>>,
+    /// inbound frameworks and test tools: their source contains client code (test clients), but
+    /// using them doesn't make the project call out
+    #[serde(default)]
+    not_egress: HashMap<String, Vec<String>>,
 }
 
 pub struct Service {
@@ -47,6 +51,7 @@ pub struct Hit {
 pub struct Catalog {
     services: Vec<Service>,
     clients: HashMap<String, Vec<Regex>>,
+    not_egress: HashMap<String, Vec<Regex>>,
     pub tokens: HashMap<String, Vec<String>>, // ecosystem -> literal tokens for the prefilter
 }
 
@@ -196,7 +201,9 @@ impl Catalog {
             .into_iter()
             .map(|(k, v)| (k, v.into_iter().filter(|w| !generic.contains(w.as_str())).collect()))
             .collect();
-        Catalog { services, clients, tokens }
+        let not_egress = raw.not_egress.iter()
+            .map(|(e, rxs)| (e.clone(), rxs.iter().map(|r| Regex::new(r).unwrap()).collect())).collect();
+        Catalog { services, clients, tokens, not_egress }
     }
 
     pub fn by_package(&self, eco: &str, candidates: &[String], symbol: &str) -> Option<Hit> {
@@ -235,6 +242,16 @@ impl Catalog {
             }
         }
         None
+    }
+
+    /// A catalog entry claims this package, even if this particular symbol was filtered out
+    /// (e.g. the server half of the MCP SDK): the dependency scan must not re-add it.
+    pub fn claims_package(&self, eco: &str, candidates: &[String]) -> bool {
+        self.services.iter().any(|s| s.packages.get(eco).map(|rxs| rxs.iter().any(|r| candidates.iter().any(|c| r.is_match(c)))).unwrap_or(false))
+    }
+
+    pub fn is_not_egress(&self, eco: &str, name: &str) -> bool {
+        self.not_egress.get(eco).map(|rxs| rxs.iter().any(|r| r.is_match(name))).unwrap_or(false)
     }
 
     pub fn is_client(&self, eco: &str, candidates: &[String]) -> bool {

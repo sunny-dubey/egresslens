@@ -10,6 +10,7 @@
 
 mod analyze;
 mod catalog;
+mod deps;
 mod lang;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
@@ -41,6 +42,9 @@ struct CacheEntry {
 struct Cache {
     version: String,
     files: HashMap<String, CacheEntry>,
+    /// dependency verdicts, keyed by installed location + version
+    #[serde(default)]
+    packages: deps::Cache,
 }
 
 struct Opts {
@@ -49,11 +53,13 @@ struct Opts {
     tests: bool,
     only: Vec<String>,
     threads: usize,
+    python_site: Option<PathBuf>,
+    no_deps: bool,
 }
 
 fn parse_args() -> Opts {
     let mut args = std::env::args().skip(1);
-    let mut o = Opts { root: PathBuf::from("."), cache: None, tests: false, only: vec![], threads: 0 };
+    let mut o = Opts { root: PathBuf::from("."), cache: None, tests: false, only: vec![], threads: 0, python_site: None, no_deps: false };
     let mut positional = vec![];
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -61,8 +67,10 @@ fn parse_args() -> Opts {
             "--tests" => o.tests = true,
             "--threads" => o.threads = args.next().and_then(|s| s.parse().ok()).unwrap_or(0),
             "--only" => o.only.extend(args.next()),
+            "--python-site" => o.python_site = args.next().map(PathBuf::from),
+            "--no-deps" => o.no_deps = true,
             "-h" | "--help" => {
-                eprintln!("usage: egresslens scan <root> [--cache FILE] [--tests] [--only REL]... [--threads N]");
+                eprintln!("usage: egresslens scan <root> [--cache FILE] [--tests] [--only REL]... [--threads N] [--python-site DIR] [--no-deps]");
                 std::process::exit(0);
             }
             _ => positional.push(a),
@@ -132,6 +140,18 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> analyze::Project {
             local_roots.insert(parts[1].trim_end_matches(".py").to_string());
         }
     }
+    // top-level folders and modules (tests/, scripts/, conftest.py...) are the project's own too
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            if let Some(n) = e.file_name().to_str() {
+                if e.path().is_dir() && !n.starts_with('.') {
+                    local_roots.insert(n.to_string());
+                } else if let Some(stem) = n.strip_suffix(".py") {
+                    local_roots.insert(stem.to_string());
+                }
+            }
+        }
+    }
     let mut go_modules = vec![];
     let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build();
     for e in walker.flatten() {
@@ -174,7 +194,7 @@ fn main() {
     let mut cache: Cache = o.cache.as_ref().and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if cache.version != cache_version {
-        cache = Cache { version: cache_version, files: HashMap::new() };
+        cache = Cache { version: cache_version, files: HashMap::new(), packages: HashMap::new() };
     }
     let files = if o.only.is_empty() {
         walk(&root, o.tests)
@@ -189,6 +209,13 @@ fn main() {
     }
     let (parsed, prefiltered, cached, large) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let new_cache: Mutex<HashMap<String, CacheEntry>> = Mutex::new(HashMap::new());
+    let unknowns: Mutex<Vec<(String, Lang, analyze::UnknownCall)>> = Mutex::new(vec![]);
+    let collect = |rel: &str, lang: Lang, r: &FileResult| {
+        if !r.unknown.is_empty() {
+            let mut u = unknowns.lock().unwrap();
+            u.extend(r.unknown.iter().map(|x| (rel.to_string(), lang, x.clone())));
+        }
+    };
     let out = Mutex::new(std::io::BufWriter::new(std::io::stdout()));
     let emit = |r: &FileResult| {
         if r.calls.is_empty() && r.env.is_empty() {
@@ -211,6 +238,7 @@ fn main() {
                 cached.fetch_add(1, Ordering::Relaxed);
                 if let Some(r) = &c.result {
                     emit(r);
+                    collect(rel, *lang, r);
                 }
                 new_cache.lock().unwrap().insert(rel.clone(), c.clone());
                 return;
@@ -244,8 +272,97 @@ fn main() {
             analyze::analyze(rel, *lang, &src, &cat, p, &project)
         });
         emit(&r);
-        store(if r.calls.is_empty() && r.env.is_empty() { None } else { Some(r) });
+        collect(rel, *lang, &r);
+        store(if r.calls.is_empty() && r.env.is_empty() && r.unknown.is_empty() { None } else { Some(r) });
     });
+
+    // ---------------------------------------------------------- dependency scan
+    let t_deps = Instant::now();
+    let mut pkg_cache = std::mem::take(&mut cache.packages);
+    let mut dep_stats = (0usize, 0usize, 0usize); // checked, network, unchecked
+    let unknowns = unknowns.into_inner().unwrap();
+    if !o.no_deps && !unknowns.is_empty() {
+        let env = deps::Env::discover(&root, o.python_site.clone());
+        // modules that exist somewhere in the repo (imported through sys.path tricks) are not dependencies
+        let repo_modules: std::collections::HashSet<String> = ignore::WalkBuilder::new(&root).standard_filters(true).build().flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_str()?.to_string();
+                if n.ends_with(".py") { Some(n.trim_end_matches(".py").to_string()) }
+                else if e.file_type()?.is_dir() { Some(n) } else { None }
+            }).collect();
+        // locate each package once (npm: per directory, for nested node_modules)
+        let mut located: HashMap<String, Option<deps::Located>> = HashMap::new();
+        let mut by_pkg: HashMap<String, Vec<(String, analyze::UnknownCall)>> = HashMap::new();
+        let mut unchecked: HashMap<String, usize> = HashMap::new();
+        for (rel, lang, u) in &unknowns {
+            let head = match lang.ecosystem() {
+                "pypi" => u.spec.split('.').next().unwrap_or("").to_string(),
+                "npm" => format!("{}|{}", u.spec, Path::new(rel).parent().map(|p| p.display().to_string()).unwrap_or_default()),
+                _ => u.spec.clone(),
+            };
+            let memo = format!("{}:{}", lang.ecosystem(), head);
+            let loc = located.entry(memo.clone()).or_insert_with(|| env.locate(&root, *lang, &u.spec, rel));
+            match loc {
+                Some(l) if cat.is_not_egress(l.lang_eco, &l.name) => {}
+                Some(l) => by_pkg.entry(l.key.clone()).or_default().push((rel.clone(), u.clone())),
+                None if lang.is_js() && root.join("node_modules").join(u.spec.split('/').take(if u.spec.starts_with('@') { 2 } else { 1 })
+                    .collect::<Vec<_>>().join("/")).exists() => {} // installed but the project's own workspace package
+                None => {
+                    let name = u.spec.split(['.', '/']).next().unwrap_or(&u.spec).to_string();
+                    if !cat.is_not_egress(lang.ecosystem(), &name) && !repo_modules.contains(&name) {
+                        *unchecked.entry(name).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let locs: HashMap<String, &deps::Located> = located.values().flatten().map(|l| (l.key.clone(), l)).collect();
+        let to_scan: Vec<&&deps::Located> = by_pkg.keys().filter_map(|k| locs.get(k)).filter(|l| !pkg_cache.contains_key(&l.key)).collect();
+        let fresh: Vec<(String, deps::PackageVerdict)> = to_scan.par_iter()
+            .map(|l| (l.key.clone(), deps::classify(l, &cat, &filters[l.lang_eco]))).collect();
+        for (k, v) in fresh {
+            pkg_cache.insert(k.clone(), deps::CachedVerdict { key: k, verdict: v });
+        }
+        let mut calls: HashMap<String, Vec<analyze::CallSite>> = HashMap::new();
+        let mut packages = vec![];
+        for (key, sites) in &by_pkg {
+            let (Some(l), Some(cv)) = (locs.get(key), pkg_cache.get(key)) else { continue };
+            dep_stats.0 += 1;
+            let v = &cv.verdict;
+            packages.push(serde_json::json!({"name": l.name, "ecosystem": l.lang_eco, "network": v.network, "centric": v.centric,
+                "services": v.services, "clients": v.clients, "files": v.files, "calls": sites.len()}));
+            if !v.network {
+                continue;
+            }
+            // a network-centric package: every call counts. Otherwise only calls into the classes and
+            // functions that make network calls themselves (jwt.PyJWKClient yes, numpy.array no).
+            let net_syms: std::collections::HashSet<&str> = v.net_symbols.iter().map(|s| s.as_str()).collect();
+            let sites: Vec<&(String, analyze::UnknownCall)> = sites.iter()
+                .filter(|(_, u)| v.centric || u.inner.split('.').any(|seg| net_syms.contains(seg)))
+                .collect();
+            if sites.is_empty() {
+                continue;
+            }
+            dep_stats.1 += 1;
+            let about = deps::explain(v);
+            for (rel, u) in sites {
+                let mut c = u.site.clone();
+                c.service = l.name.clone();
+                c.category = "SDK not in catalog".into();
+                c.about = about.clone();
+                c.via = "dependency scan".into();
+                calls.entry(rel.clone()).or_default().push(c);
+            }
+        }
+        dep_stats.2 = unchecked.len();
+        let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
+        unchecked.sort_by(|a, b| b.1.cmp(&a.1));
+        let msg = serde_json::json!({"type": "deps", "packages": packages, "calls": calls,
+            "unchecked": unchecked.iter().map(|(n, c)| serde_json::json!({"name": n, "calls": c})).collect::<Vec<_>>()});
+        let mut w = out.lock().unwrap();
+        let _ = writeln!(w, "{msg}");
+        let _ = w.flush();
+    }
+    let deps_ms = t_deps.elapsed().as_millis() as u64;
 
     if let Some(p) = &o.cache {
         let mut files_map = new_cache.into_inner().unwrap();
@@ -255,7 +372,7 @@ fn main() {
                 files_map.entry(k).or_insert(v);
             }
         }
-        let c = Cache { version: cache.version, files: files_map };
+        let c = Cache { version: cache.version, files: files_map, packages: pkg_cache };
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -264,6 +381,7 @@ fn main() {
     let done = serde_json::json!({
         "type": "done", "files": files.len(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
         "cached": cached.into_inner(), "skipped_large": large.into_inner(), "ms": t0.elapsed().as_millis() as u64,
+        "deps_checked": dep_stats.0, "deps_network": dep_stats.1, "deps_unchecked": dep_stats.2, "deps_ms": deps_ms,
     });
     let mut w = out.lock().unwrap();
     let _ = writeln!(w, "{done}");

@@ -26,6 +26,17 @@ exports.run = async function () {
 	console.log('message:', api.services.view.message);
 	assert.match(api.services.view.message, /talks to \d+ external services/);
 
+	// 1b. packages the catalog doesn't know, found by scanning their installed source
+	for (const s of ['acmepay', 'mathy', '@acme/weather-sdk']) {
+		assert.ok(labels.includes(s), `dependency scan should surface ${s}`);
+	}
+	const mathy = api.services.getChildren().find(n => n.group && n.group.name === 'mathy');
+	const mathySites = api.services.getChildren(api.services.getChildren(mathy)[0]);
+	assert.strictEqual(mathySites.length, 1, 'only mathy.fetch_table is a network call, not mathy.add');
+	const acme = api.services.getTreeItem(api.services.getChildren().find(n => n.group && n.group.name === 'acmepay'));
+	console.log('acmepay:', acme.description, '|', acme.tooltip.value.split('\n')[0]);
+	assert.match(acme.tooltip.value, /makes network calls via requests/);
+
 	// 2. drilling into a service lands on the exact line
 	const stripe = api.services.getChildren().find(n => n.group && n.group.name === 'Stripe');
 	const files = api.services.getChildren(stripe);
@@ -42,6 +53,7 @@ exports.run = async function () {
 	assert.ok(names('AWS S3').includes('VITE_REGION'), 'VITE_REGION under AWS S3 (passed to its client)');
 	assert.ok(names('AWS S3').includes('BUCKET'), 'BUCKET under AWS S3 (passed to its client)');
 	assert.ok(names('Other settings with a default').includes('LOG_LEVEL'), 'LOG_LEVEL is optional');
+	assert.ok(names('acmepay').includes('ACMEPAY_KEY'), 'ACMEPAY_KEY under acmepay (passed to its client)');
 	const all = groups.flatMap(n => n.vars);
 	const v = name => all.find(x => x.name === name);
 	assert.strictEqual(v('STRIPE_SECRET_KEY').documented, true);

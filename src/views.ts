@@ -1,7 +1,7 @@
 // Sidebar trees and inline labels, worded for someone who has never seen this codebase.
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { CallSite, EnvVar, Located, Model, ServiceGroup, UNKNOWN } from './model';
+import { CallSite, EnvVar, Located, Model, ServiceGroup, UNKNOWN, UNLISTED } from './model';
 
 const CATEGORY_ICONS: Record<string, string> = {
 	'payments': 'credit-card', 'AI / LLM': 'sparkle', 'vector database': 'database', 'database': 'database',
@@ -9,6 +9,7 @@ const CATEGORY_ICONS: Record<string, string> = {
 	'messaging': 'comment-discussion', 'auth': 'key', 'monitoring': 'pulse', 'analytics': 'graph',
 	'marketing': 'megaphone', 'developer platform': 'github', 'commerce': 'tag', 'productivity': 'notebook',
 	'web data': 'globe', 'social': 'person', 'HTTP API': 'globe', 'internal service': 'server', 'network client': 'question',
+	[UNLISTED]: 'package',
 };
 
 const VIA_TEXT: Record<string, string> = {
@@ -19,6 +20,7 @@ const VIA_TEXT: Record<string, string> = {
 	'URL in function': 'probably: a URL for it appears in the same function',
 	'URL literal': 'a URL for this service appears here; the call itself goes through other code',
 	'unknown destination': 'the address is built at runtime (config, arguments), so the service is unknown',
+	'dependency scan': 'this package is not in the catalog; EgressLens read its installed source and found it makes network calls',
 };
 
 function openAt(root: string, file: string, line: number, col = 0): vscode.Command {
@@ -67,6 +69,11 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 			let msg = parts.join(' and ') + '.';
 			if (unknown) {
 				msg += ` ${unknown.sites.length} more call${unknown.sites.length === 1 ? '' : 's'} go to addresses decided at runtime.`;
+			}
+			const unchecked = this.model.unchecked;
+			if (unchecked.length) {
+				const names = unchecked.slice(0, 3).map(u => u.name).join(', ');
+				msg += ` ${unchecked.length} package${unchecked.length === 1 ? '' : 's'} couldn't be checked because ${unchecked.length === 1 ? "it isn't" : "they aren't"} installed (${names}${unchecked.length > 3 ? ', …' : ''}).`;
 			}
 			this.view.message = (this.model.scanning ? 'Scanning… ' : '') + msg;
 		}

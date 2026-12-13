@@ -19,3 +19,9 @@ export async function pay(amount: number) {
 }
 
 export const apiBase = process.env.API_BASE ?? "http://localhost:3000";
+
+import { WeatherClient } from "@acme/weather-sdk";
+
+export async function weather(city: string) {
+  return new WeatherClient().forecast(city);
+}

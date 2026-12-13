@@ -51,6 +51,20 @@ pub struct FileResult {
     pub lang: String,
     pub calls: Vec<CallSite>,
     pub env: Vec<EnvRead>,
+    /// calls into third-party packages the catalog doesn't know; the dependency scan decides
+    /// whether those packages make network calls
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown: Vec<UnknownCall>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct UnknownCall {
+    /// import path the call goes through ("daytona", "agno.agent", "github.com/x/y/z", "@acme/sdk")
+    pub spec: String,
+    /// what is called inside the package ("PyJWKClient.get_signing_key", "array")
+    #[serde(default)]
+    pub inner: String,
+    pub site: CallSite,
 }
 
 pub const UNKNOWN: &str = "HTTP / network (destination not in code)";
@@ -81,6 +95,7 @@ struct Walker<'a> {
     funcs_with_calls: HashSet<usize>,
     func_names: HashMap<usize, String>,
     env: Vec<EnvRead>,
+    unknown: Vec<UnknownCall>,
 }
 
 fn rx(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
@@ -465,7 +480,13 @@ impl<'a> Walker<'a> {
         }
 
         let std = is_stdlib(lang, &b.spec);
-        let cands = if b.spec.starts_with("<global>") { vec![b.spec.clone()] } else { candidates(lang, &b.spec) };
+        // `from google import genai` -> look up "google.genai", not "google"
+        let spec_full = match b.member.split('.').next() {
+            Some(m) if lang == Lang::Python && !m.is_empty() && m.chars().next().map(|c| c.is_ascii_lowercase()).unwrap_or(false)
+                && m != "default" => format!("{}.{}", b.spec, m),
+            _ => b.spec.clone(),
+        };
+        let cands = if b.spec.starts_with("<global>") { vec![b.spec.clone()] } else { candidates(lang, &spec_full) };
         let s = n.start_position();
         let e = n.end_position();
         let mk = |hit: &Hit, via: &str, pkg: &str| CallSite {
@@ -526,6 +547,15 @@ impl<'a> Walker<'a> {
             let key = *self.func_ids.last().unwrap_or(&0);
             self.funcs_with_calls.insert(key);
             self.pending.push(Pending { site, func_key: key });
+            return;
+        }
+        // a third-party package the catalog doesn't know: keep it for the dependency scan
+        if !std && !is_client && !data_type && !b.spec.starts_with("<global>") && !self.cat.claims_package(eco, &cands)
+            && sdk_object_ok(&b, &rest, &symbol, &pkg) {
+            let site = mk(&Hit { service: String::new(), category: String::new(), about: String::new() }, "dependency scan", &pkg);
+            // the symbol path inside the package, for symbol-level verdicts: PyJWKClient.fetch_data
+            let inner = symbol.strip_prefix(&format!("{}.", b.spec)).unwrap_or("").to_string();
+            self.unknown.push(UnknownCall { spec: spec_full.clone(), inner, site });
         }
     }
 
@@ -675,7 +705,9 @@ impl<'a> Walker<'a> {
         self.calls.sort_by_key(|c| (c.line, c.col));
         let mut seen_env = HashSet::new();
         self.env.retain(|e| seen_env.insert((e.name.clone(), e.line)));
-        FileResult { path: path.to_string(), lang: self.lang.name().into(), calls: self.calls, env: self.env }
+        let mut seen_u = HashSet::new();
+        self.unknown.retain(|u| seen_u.insert((u.site.line, u.spec.clone())));
+        FileResult { path: path.to_string(), lang: self.lang.name().into(), calls: self.calls, env: self.env, unknown: self.unknown }
     }
 }
 
@@ -775,7 +807,7 @@ pub fn analyze(path: &str, lang: Lang, src: &[u8], cat: &Catalog, parser: &mut P
         src, lang, cat,
         stack: vec![Scope { name: String::new(), bindings: HashMap::new() }],
         func_ids: vec![], next_func: 0, calls: vec![], pending: vec![], urls_by_func: HashMap::new(),
-        funcs_with_calls: HashSet::new(), func_names: HashMap::new(), env: vec![], claimed: HashMap::new(),
+        funcs_with_calls: HashSet::new(), func_names: HashMap::new(), env: vec![], claimed: HashMap::new(), unknown: vec![],
     };
     w.visit(tree.root_node());
     w.finish(path)

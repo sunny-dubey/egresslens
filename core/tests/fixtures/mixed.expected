@@ -16,6 +16,9 @@ py/billing.py:31 OpenAI [client setup] via package
 py/billing.py:32 OpenAI [call] via package
 py/billing.py:34 Slack [reference] via URL literal
 py/billing.py:36 env LOG_LEVEL via os.getenv (has default)
+py/billing.py:43 acmepay [call] via dependency scan
+py/billing.py:43 env ACMEPAY_KEY via os.environ
+py/billing.py:45 mathy [call] via dependency scan
 py/billing.py:9 env STRIPE_API_KEY via settings field
 web/api.ts:10 AWS S3 [client setup] via package
 web/api.ts:10 env VITE_REGION via import.meta.env
@@ -26,6 +29,7 @@ web/api.ts:17 OpenAI [call] via URL argument
 web/api.ts:18 HTTP / network (destination not in code) [call] via unknown destination
 web/api.ts:18 env API_BASE via process.env
 web/api.ts:21 env API_BASE via process.env (has default)
+web/api.ts:26 @acme/weather-sdk [call] via dependency scan
 web/api.ts:6 Stripe [client setup] via package
 web/api.ts:6 env STRIPE_SECRET_KEY via process.env
 web/api.ts:7 Resend [client setup] via package
