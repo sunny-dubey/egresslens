@@ -1,0 +1,29 @@
+[package]
+name = "egresslens-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Finds every outbound network call in a codebase, grouped by the external service it reaches."
+
+[[bin]]
+name = "egresslens"
+path = "src/main.rs"
+
+[dependencies]
+# every dependency is MIT or MIT/Apache-2.0 or MIT/Unlicense
+tree-sitter = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+ignore = "0.4"
+rayon = "1.10"
+aho-corasick = "1.1"
+regex = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3

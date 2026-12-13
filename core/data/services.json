@@ -1,0 +1,1593 @@
+{
+ "services": [
+  {
+   "name": "Stripe",
+   "category": "payments",
+   "hosts": [
+    "(^|\\.)stripe\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^stripe$"
+    ],
+    "npm": [
+     "^stripe$",
+     "^@stripe/"
+    ],
+    "go": [
+     "^github\\.com/stripe/stripe-go"
+    ],
+    "maven": [
+     "^com\\.stripe"
+    ],
+    "gem": [
+     "^stripe$"
+    ],
+    "composer": [
+     "^stripe/"
+    ],
+    "nuget": [
+     "^Stripe\\.net$"
+    ]
+   },
+   "about": "Online payments: charges cards, manages subscriptions and invoices."
+  },
+  {
+   "name": "Razorpay",
+   "category": "payments",
+   "hosts": [
+    "(^|\\.)razorpay\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^razorpay$"
+    ],
+    "npm": [
+     "^razorpay$"
+    ],
+    "go": [
+     "razorpay"
+    ],
+    "maven": [
+     "^com\\.razorpay"
+    ],
+    "gem": [
+     "^razorpay$"
+    ],
+    "composer": [
+     "^razorpay/"
+    ]
+   },
+   "about": "Indian payment gateway: cards, UPI, netbanking, subscriptions."
+  },
+  {
+   "name": "PayPal",
+   "category": "payments",
+   "hosts": [
+    "(^|\\.)paypal\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^paypal$"
+    ],
+    "npm": [
+     "paypal"
+    ],
+    "maven": [
+     "^com\\.paypal"
+    ]
+   },
+   "about": "Online payments and checkout."
+  },
+  {
+   "name": "Braintree",
+   "category": "payments",
+   "hosts": [
+    "braintreegateway\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^braintree$"
+    ],
+    "npm": [
+     "^braintree$"
+    ],
+    "maven": [
+     "^com\\.braintreegateway"
+    ]
+   },
+   "about": "Card payments (owned by PayPal)."
+  },
+  {
+   "name": "Plaid",
+   "category": "payments",
+   "hosts": [
+    "(^|\\.)plaid\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^plaid"
+    ],
+    "npm": [
+     "^plaid$"
+    ],
+    "go": [
+     "plaid"
+    ]
+   },
+   "about": "Connects to users' bank accounts."
+  },
+  {
+   "name": "OpenAI",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)openai\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^openai$"
+    ],
+    "npm": [
+     "^openai$",
+     "^@ai-sdk/openai$"
+    ],
+    "go": [
+     "openai"
+    ],
+    "maven": [
+     "^com\\.openai",
+     "theokanning\\.openai"
+    ],
+    "gem": [
+     "^ruby-openai$"
+    ],
+    "nuget": [
+     "^OpenAI$"
+    ]
+   },
+   "about": "Large language models (GPT), embeddings, image and speech models."
+  },
+  {
+   "name": "Anthropic",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)anthropic\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^anthropic$"
+    ],
+    "npm": [
+     "^@anthropic-ai/",
+     "^@ai-sdk/anthropic$"
+    ],
+    "go": [
+     "anthropic"
+    ],
+    "maven": [
+     "^com\\.anthropic"
+    ]
+   },
+   "about": "Claude large language models."
+  },
+  {
+   "name": "Google Gemini / Vertex AI",
+   "category": "AI / LLM",
+   "hosts": [
+    "generativelanguage\\.googleapis\\.com$",
+    "aiplatform\\.googleapis\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^google-genai$",
+     "^google-generativeai$",
+     "^google-cloud-aiplatform$",
+     "^vertexai$"
+    ],
+    "npm": [
+     "^@google/genai$",
+     "^@google/generative-ai$",
+     "^@ai-sdk/google"
+    ],
+    "go": [
+     "google\\.golang\\.org/genai"
+    ]
+   },
+   "about": "Google's Gemini models and Vertex AI platform."
+  },
+  {
+   "name": "Azure OpenAI / AI Foundry",
+   "category": "AI / LLM",
+   "hosts": [
+    "openai\\.azure\\.com$",
+    "services\\.ai\\.azure\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^azure-ai-",
+     "^agent-framework-foundry"
+    ],
+    "npm": [
+     "^@azure/openai$",
+     "^@azure/ai-"
+    ]
+   },
+   "about": "OpenAI and other models hosted on Microsoft Azure."
+  },
+  {
+   "name": "AWS Bedrock",
+   "category": "AI / LLM",
+   "hosts": [
+    "bedrock.*\\.amazonaws\\.com$"
+   ],
+   "args": [
+    "boto3\\.(client|resource)\\|bedrock"
+   ],
+   "packages": {
+    "npm": [
+     "^@aws-sdk/client-bedrock"
+    ]
+   },
+   "about": "Hosted foundation models on AWS."
+  },
+  {
+   "name": "Mistral",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)mistral\\.ai$"
+   ],
+   "packages": {
+    "pypi": [
+     "^mistralai$"
+    ],
+    "npm": [
+     "^@mistralai/"
+    ]
+   },
+   "about": "Mistral large language models."
+  },
+  {
+   "name": "Cohere",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)cohere\\.(ai|com)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^cohere$"
+    ],
+    "npm": [
+     "^cohere-ai$"
+    ]
+   },
+   "about": "Language models and embeddings."
+  },
+  {
+   "name": "Groq",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)groq\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^groq$"
+    ],
+    "npm": [
+     "^groq-sdk$"
+    ]
+   },
+   "about": "Fast hosted LLM inference."
+  },
+  {
+   "name": "Hugging Face",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)huggingface\\.co$"
+   ],
+   "packages": {
+    "pypi": [
+     "^huggingface-hub$"
+    ],
+    "npm": [
+     "^@huggingface/"
+    ]
+   },
+   "about": "Model hub and hosted inference."
+  },
+  {
+   "name": "Replicate",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)replicate\\.(com|delivery)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^replicate$"
+    ],
+    "npm": [
+     "^replicate$"
+    ]
+   },
+   "about": "Runs open-source ML models in the cloud."
+  },
+  {
+   "name": "fal.ai",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)fal\\.(ai|run|media)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^fal-client$"
+    ],
+    "npm": [
+     "^@fal-ai/"
+    ]
+   },
+   "about": "Hosted generative media models (image, video)."
+  },
+  {
+   "name": "ElevenLabs",
+   "category": "AI / LLM",
+   "hosts": [
+    "(^|\\.)elevenlabs\\.io$"
+   ],
+   "packages": {
+    "pypi": [
+     "^elevenlabs$"
+    ],
+    "npm": [
+     "elevenlabs"
+    ]
+   },
+   "about": "Text-to-speech and voice AI."
+  },
+  {
+   "name": "LiteLLM (LLM router)",
+   "category": "AI / LLM",
+   "packages": {
+    "pypi": [
+     "^litellm$"
+    ]
+   },
+   "about": "One client that routes calls to many LLM providers."
+  },
+  {
+   "name": "Pinecone",
+   "category": "vector database",
+   "hosts": [
+    "(^|\\.)pinecone\\.io$"
+   ],
+   "packages": {
+    "pypi": [
+     "^pinecone"
+    ],
+    "npm": [
+     "^@pinecone-database/"
+    ]
+   },
+   "about": "Managed vector database for embeddings search."
+  },
+  {
+   "name": "Qdrant",
+   "category": "vector database",
+   "packages": {
+    "pypi": [
+     "^qdrant-client$"
+    ],
+    "npm": [
+     "^@qdrant/"
+    ]
+   },
+   "about": "Vector database."
+  },
+  {
+   "name": "Weaviate",
+   "category": "vector database",
+   "packages": {
+    "pypi": [
+     "^weaviate-client$"
+    ],
+    "npm": [
+     "^weaviate"
+    ]
+   },
+   "about": "Vector database."
+  },
+  {
+   "name": "AWS \\1",
+   "category": "cloud",
+   "args": [
+    "boto3\\.(?:client|resource)\\|([a-z0-9-]+)"
+   ],
+   "packages": {},
+   "about": "An Amazon Web Services API."
+  },
+  {
+   "name": "AWS \\1",
+   "category": "cloud",
+   "packages": {
+    "npm": [
+     "^@aws-sdk/client-([a-z0-9-]+)$"
+    ],
+    "go": [
+     "^github\\.com/aws/aws-sdk-go-v2/service/([a-z0-9]+)"
+    ],
+    "maven": [
+     "^software\\.amazon\\.awssdk\\.services\\.([a-z0-9]+)"
+    ]
+   },
+   "about": "An Amazon Web Services API."
+  },
+  {
+   "name": "AWS",
+   "category": "cloud",
+   "hosts": [
+    "\\.amazonaws\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^boto3$",
+     "^botocore$",
+     "^aioboto3$"
+    ],
+    "npm": [
+     "^aws-sdk$"
+    ],
+    "go": [
+     "^github\\.com/aws/"
+    ],
+    "maven": [
+     "^software\\.amazon\\.awssdk",
+     "^com\\.amazonaws"
+    ],
+    "gem": [
+     "^aws-sdk"
+    ],
+    "nuget": [
+     "^AWSSDK"
+    ]
+   },
+   "about": "Amazon Web Services cloud APIs."
+  },
+  {
+   "name": "Azure Blob Storage",
+   "category": "storage",
+   "hosts": [
+    "\\.blob\\.core\\.windows\\.net$"
+   ],
+   "packages": {
+    "pypi": [
+     "^azure-storage-blob$"
+    ],
+    "npm": [
+     "^@azure/storage-blob$"
+    ],
+    "nuget": [
+     "^Azure\\.Storage\\.Blobs$"
+    ]
+   },
+   "about": "File/object storage on Microsoft Azure."
+  },
+  {
+   "name": "Azure Cosmos DB",
+   "category": "database",
+   "hosts": [
+    "\\.documents\\.azure\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^azure-cosmos$"
+    ],
+    "npm": [
+     "^@azure/cosmos$"
+    ]
+   },
+   "about": "Managed NoSQL database on Azure."
+  },
+  {
+   "name": "Azure AI Search",
+   "category": "search",
+   "hosts": [
+    "\\.search\\.windows\\.net$"
+   ],
+   "packages": {
+    "pypi": [
+     "^azure-search-documents$"
+    ],
+    "npm": [
+     "^@azure/search-documents$"
+    ]
+   },
+   "about": "Managed search index on Azure."
+  },
+  {
+   "name": "Azure",
+   "category": "cloud",
+   "hosts": [
+    "\\.azure\\.com$",
+    "\\.windows\\.net$",
+    "\\.azurewebsites\\.net$"
+   ],
+   "packages": {
+    "pypi": [
+     "^azure-"
+    ],
+    "npm": [
+     "^@azure/"
+    ],
+    "go": [
+     "^github\\.com/Azure/"
+    ],
+    "maven": [
+     "^com\\.azure"
+    ],
+    "nuget": [
+     "^Azure\\."
+    ]
+   },
+   "about": "Microsoft Azure cloud APIs."
+  },
+  {
+   "name": "Google Cloud Storage",
+   "category": "storage",
+   "hosts": [
+    "storage\\.googleapis\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^google-cloud-storage$"
+    ],
+    "npm": [
+     "^@google-cloud/storage$"
+    ],
+    "go": [
+     "^cloud\\.google\\.com/go/storage"
+    ]
+   },
+   "about": "File/object storage on Google Cloud."
+  },
+  {
+   "name": "Google Cloud \\1",
+   "category": "cloud",
+   "packages": {
+    "pypi": [
+     "^google-cloud-([a-z-]+)$"
+    ],
+    "npm": [
+     "^@google-cloud/([a-z-]+)$"
+    ],
+    "go": [
+     "^cloud\\.google\\.com/go/([a-z]+)"
+    ]
+   },
+   "about": "A Google Cloud API."
+  },
+  {
+   "name": "Google APIs",
+   "category": "cloud",
+   "hosts": [
+    "\\.googleapis\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^google-api-python-client$",
+     "^googleapiclient$"
+    ],
+    "npm": [
+     "^googleapis$"
+    ],
+    "go": [
+     "^google\\.golang\\.org/api"
+    ]
+   },
+   "about": "Google's REST APIs (Drive, Sheets, YouTube\u2026)."
+  },
+  {
+   "name": "Firebase",
+   "category": "cloud",
+   "hosts": [
+    "(^|\\.)firebase(io)?\\.com$",
+    "firestore\\.googleapis\\.com$",
+    "\\.firebaseapp\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^firebase-admin$"
+    ],
+    "npm": [
+     "^firebase$",
+     "^firebase-admin$",
+     "^@firebase/"
+    ],
+    "go": [
+     "^firebase\\.google\\.com/"
+    ]
+   },
+   "about": "Google's app backend: auth, Firestore, storage, push."
+  },
+  {
+   "name": "Cloudflare",
+   "category": "cloud",
+   "hosts": [
+    "(^|\\.)cloudflare\\.com$",
+    "\\.r2\\.cloudflarestorage\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^cloudflare$"
+    ],
+    "npm": [
+     "^cloudflare$",
+     "^@cloudflare/"
+    ]
+   },
+   "about": "CDN, DNS, Workers and R2 storage."
+  },
+  {
+   "name": "Supabase",
+   "category": "cloud",
+   "hosts": [
+    "\\.supabase\\.co$"
+   ],
+   "packages": {
+    "pypi": [
+     "^supabase$"
+    ],
+    "npm": [
+     "^@supabase/"
+    ]
+   },
+   "about": "Hosted Postgres, auth and storage."
+  },
+  {
+   "name": "Vercel",
+   "category": "cloud",
+   "hosts": [
+    "(^|\\.)vercel\\.com$"
+   ],
+   "packages": {
+    "npm": [
+     "^@vercel/"
+    ]
+   },
+   "about": "Hosting platform APIs."
+  },
+  {
+   "name": "Cloudinary",
+   "category": "storage",
+   "hosts": [
+    "(^|\\.)cloudinary\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^cloudinary$"
+    ],
+    "npm": [
+     "^cloudinary$"
+    ]
+   },
+   "about": "Image and video hosting and transformation."
+  },
+  {
+   "name": "MongoDB",
+   "category": "database",
+   "hosts": [
+    "\\.mongodb\\.net$"
+   ],
+   "packages": {
+    "pypi": [
+     "^pymongo$",
+     "^motor$",
+     "^mongoengine$",
+     "^beanie$",
+     "^odmantic$"
+    ],
+    "npm": [
+     "^mongodb$",
+     "^mongoose$"
+    ],
+    "go": [
+     "^go\\.mongodb\\.org/mongo-driver"
+    ],
+    "maven": [
+     "^org\\.mongodb"
+    ],
+    "gem": [
+     "^mongo(id)?$"
+    ],
+    "nuget": [
+     "^MongoDB\\."
+    ]
+   },
+   "about": "Document database server."
+  },
+  {
+   "name": "PostgreSQL",
+   "category": "database",
+   "packages": {
+    "pypi": [
+     "^psycopg",
+     "^asyncpg$",
+     "^pg8000$"
+    ],
+    "npm": [
+     "^pg$",
+     "^postgres$",
+     "^@neondatabase/",
+     "^@vercel/postgres$"
+    ],
+    "go": [
+     "^github\\.com/(jackc/pgx|lib/pq)"
+    ],
+    "maven": [
+     "^org\\.postgresql"
+    ],
+    "gem": [
+     "^pg$"
+    ],
+    "nuget": [
+     "^Npgsql"
+    ]
+   },
+   "about": "Relational database server."
+  },
+  {
+   "name": "MySQL",
+   "category": "database",
+   "packages": {
+    "pypi": [
+     "^(pymysql|mysqlclient|mysql-connector-python|aiomysql)$"
+    ],
+    "npm": [
+     "^mysql2?$"
+    ],
+    "go": [
+     "^github\\.com/go-sql-driver/mysql"
+    ],
+    "maven": [
+     "^com\\.mysql",
+     "^mysql"
+    ],
+    "gem": [
+     "^mysql2$"
+    ]
+   },
+   "about": "Relational database server."
+  },
+  {
+   "name": "SQL database (ORM)",
+   "category": "database",
+   "packages": {
+    "pypi": [
+     "^sqlalchemy$",
+     "^sqlmodel$",
+     "^peewee$",
+     "^tortoise-orm$",
+     "^django$"
+    ],
+    "npm": [
+     "^@prisma/client$",
+     "^prisma$",
+     "^typeorm$",
+     "^sequelize$",
+     "^knex$",
+     "^drizzle-orm$",
+     "^kysely$"
+    ],
+    "go": [
+     "^gorm\\.io/",
+     "^github\\.com/jmoiron/sqlx",
+     "^entgo\\.io/"
+    ],
+    "maven": [
+     "^org\\.hibernate",
+     "^jakarta\\.persistence",
+     "^org\\.springframework\\.data"
+    ],
+    "cargo": [
+     "^(diesel|sqlx|sea-orm)$"
+    ],
+    "gem": [
+     "^activerecord$"
+    ],
+    "nuget": [
+     "^Microsoft\\.EntityFrameworkCore"
+    ]
+   },
+   "about": "A SQL database accessed through an ORM."
+  },
+  {
+   "name": "Redis",
+   "category": "cache / queue",
+   "packages": {
+    "pypi": [
+     "^redis$",
+     "^aioredis$"
+    ],
+    "npm": [
+     "^redis$",
+     "^ioredis$",
+     "^@upstash/redis$"
+    ],
+    "go": [
+     "^github\\.com/(go-redis|redis)/"
+    ],
+    "maven": [
+     "^redis\\.clients",
+     "^io\\.lettuce"
+    ],
+    "cargo": [
+     "^redis$"
+    ],
+    "gem": [
+     "^redis$"
+    ],
+    "nuget": [
+     "^StackExchange\\.Redis$"
+    ]
+   },
+   "about": "In-memory cache, queue and data store."
+  },
+  {
+   "name": "Elasticsearch / OpenSearch",
+   "category": "search",
+   "packages": {
+    "pypi": [
+     "^elasticsearch",
+     "^opensearch-py$"
+    ],
+    "npm": [
+     "^@elastic/elasticsearch$",
+     "^@opensearch-project/"
+    ],
+    "go": [
+     "^github\\.com/elastic/go-elasticsearch"
+    ],
+    "maven": [
+     "^co\\.elastic",
+     "^org\\.elasticsearch"
+    ]
+   },
+   "about": "Full-text search engine."
+  },
+  {
+   "name": "Algolia",
+   "category": "search",
+   "hosts": [
+    "(^|\\.)algolia(net)?\\.(com|net|io)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^algoliasearch$"
+    ],
+    "npm": [
+     "^algoliasearch$"
+    ]
+   },
+   "about": "Hosted search."
+  },
+  {
+   "name": "Kafka",
+   "category": "cache / queue",
+   "packages": {
+    "pypi": [
+     "^kafka-python$",
+     "^kafka$",
+     "^confluent-kafka$",
+     "^aiokafka$"
+    ],
+    "npm": [
+     "^kafkajs$"
+    ],
+    "go": [
+     "(segmentio/kafka-go|confluent-kafka-go|IBM/sarama|Shopify/sarama)"
+    ],
+    "maven": [
+     "^org\\.apache\\.kafka"
+    ]
+   },
+   "about": "Event streaming platform."
+  },
+  {
+   "name": "RabbitMQ",
+   "category": "cache / queue",
+   "packages": {
+    "pypi": [
+     "^(pika|aio-pika|kombu)$"
+    ],
+    "npm": [
+     "^amqplib$"
+    ],
+    "go": [
+     "amqp"
+    ],
+    "maven": [
+     "^com\\.rabbitmq"
+    ]
+   },
+   "about": "Message broker."
+  },
+  {
+   "name": "Celery (task queue)",
+   "category": "cache / queue",
+   "packages": {
+    "pypi": [
+     "^celery$"
+    ]
+   },
+   "about": "Background job queue (needs a broker such as Redis)."
+  },
+  {
+   "name": "NATS",
+   "category": "cache / queue",
+   "packages": {
+    "pypi": [
+     "^nats-py$"
+    ],
+    "npm": [
+     "^nats$"
+    ],
+    "go": [
+     "^github\\.com/nats-io/"
+    ]
+   },
+   "about": "Messaging system."
+  },
+  {
+   "name": "SendGrid",
+   "category": "email",
+   "hosts": [
+    "(^|\\.)sendgrid\\.(com|net)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^sendgrid$"
+    ],
+    "npm": [
+     "^@sendgrid/"
+    ],
+    "maven": [
+     "^com\\.sendgrid"
+    ]
+   },
+   "about": "Transactional email."
+  },
+  {
+   "name": "Mailchimp / Mandrill",
+   "category": "email",
+   "hosts": [
+    "(^|\\.)(mailchimp|mandrillapp)\\.com$",
+    "\\.api\\.mailchimp\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^mailchimp$",
+     "^mandrill"
+    ],
+    "npm": [
+     "mailchimp"
+    ]
+   },
+   "about": "Marketing and transactional email."
+  },
+  {
+   "name": "Mailgun",
+   "category": "email",
+   "hosts": [
+    "(^|\\.)mailgun\\.(net|org)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^mailgun$"
+    ],
+    "npm": [
+     "^mailgun"
+    ]
+   },
+   "about": "Transactional email."
+  },
+  {
+   "name": "Resend",
+   "category": "email",
+   "hosts": [
+    "(^|\\.)resend\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^resend$"
+    ],
+    "npm": [
+     "^resend$"
+    ]
+   },
+   "about": "Transactional email."
+  },
+  {
+   "name": "Postmark",
+   "category": "email",
+   "hosts": [
+    "postmarkapp\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^postmark$"
+    ],
+    "npm": [
+     "^postmark$"
+    ]
+   },
+   "about": "Transactional email."
+  },
+  {
+   "name": "Amazon SES",
+   "category": "email",
+   "args": [
+    "boto3\\.(?:client|resource)\\|(?:ses|sesv2)$"
+   ],
+   "packages": {
+    "npm": [
+     "^@aws-sdk/client-sesv?2?$"
+    ]
+   },
+   "about": "Email sending on AWS."
+  },
+  {
+   "name": "SMTP (email)",
+   "category": "email",
+   "packages": {
+    "pypi": [
+     "^smtplib$",
+     "^aiosmtplib$"
+    ],
+    "npm": [
+     "^nodemailer$"
+    ],
+    "go": [
+     "^net/smtp$"
+    ]
+   },
+   "about": "Sends email through an SMTP server."
+  },
+  {
+   "name": "Twilio",
+   "category": "messaging",
+   "hosts": [
+    "(^|\\.)twilio\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^twilio$"
+    ],
+    "npm": [
+     "^twilio$"
+    ],
+    "maven": [
+     "^com\\.twilio"
+    ],
+    "gem": [
+     "^twilio"
+    ]
+   },
+   "about": "SMS, voice and WhatsApp messaging."
+  },
+  {
+   "name": "Slack",
+   "category": "messaging",
+   "hosts": [
+    "(^|\\.)slack\\.com$",
+    "hooks\\.slack\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^slack[-_]sdk$",
+     "^slack-bolt$"
+    ],
+    "npm": [
+     "^@slack/"
+    ]
+   },
+   "about": "Posts to or reads from Slack."
+  },
+  {
+   "name": "Discord",
+   "category": "messaging",
+   "hosts": [
+    "(^|\\.)discord(app)?\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^discord\\.py$"
+    ],
+    "npm": [
+     "^discord\\.js$"
+    ]
+   },
+   "about": "Discord bots and webhooks."
+  },
+  {
+   "name": "Telegram",
+   "category": "messaging",
+   "hosts": [
+    "api\\.telegram\\.org$"
+   ],
+   "packages": {
+    "pypi": [
+     "^python-telegram-bot$",
+     "^telegram$",
+     "^aiogram$"
+    ],
+    "npm": [
+     "telegram"
+    ]
+   },
+   "about": "Telegram bots."
+  },
+  {
+   "name": "Firebase Cloud Messaging",
+   "category": "messaging",
+   "hosts": [
+    "fcm\\.googleapis\\.com$"
+   ],
+   "about": "Mobile/web push notifications.",
+   "packages": {}
+  },
+  {
+   "name": "Pusher",
+   "category": "messaging",
+   "hosts": [
+    "(^|\\.)pusher(app)?\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^pusher$"
+    ],
+    "npm": [
+     "^pusher"
+    ]
+   },
+   "about": "Realtime websockets as a service."
+  },
+  {
+   "name": "Auth0",
+   "category": "auth",
+   "hosts": [
+    "\\.auth0\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^auth0$"
+    ],
+    "npm": [
+     "auth0"
+    ]
+   },
+   "about": "Hosted login and identity."
+  },
+  {
+   "name": "Okta",
+   "category": "auth",
+   "hosts": [
+    "\\.okta\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^okta$"
+    ],
+    "npm": [
+     "^@okta/"
+    ]
+   },
+   "about": "Enterprise identity and SSO."
+  },
+  {
+   "name": "Clerk",
+   "category": "auth",
+   "hosts": [
+    "(^|\\.)clerk\\.(com|dev)$"
+   ],
+   "packages": {
+    "npm": [
+     "^@clerk/"
+    ]
+   },
+   "about": "Hosted user auth."
+  },
+  {
+   "name": "Google OAuth / Sign-In",
+   "category": "auth",
+   "hosts": [
+    "oauth2\\.googleapis\\.com$",
+    "accounts\\.google\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^google-auth"
+    ],
+    "npm": [
+     "^google-auth-library$"
+    ]
+   },
+   "about": "Sign in with Google / Google token verification."
+  },
+  {
+   "name": "Sentry",
+   "category": "monitoring",
+   "hosts": [
+    "(^|\\.)sentry\\.io$"
+   ],
+   "packages": {
+    "pypi": [
+     "^sentry-sdk$"
+    ],
+    "npm": [
+     "^@sentry/"
+    ],
+    "go": [
+     "getsentry/sentry-go"
+    ],
+    "maven": [
+     "^io\\.sentry"
+    ]
+   },
+   "about": "Error and performance monitoring."
+  },
+  {
+   "name": "Datadog",
+   "category": "monitoring",
+   "hosts": [
+    "(^|\\.)datadoghq\\.(com|eu)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^(ddtrace|datadog)"
+    ],
+    "npm": [
+     "^dd-trace$",
+     "^@datadog/"
+    ]
+   },
+   "about": "Metrics, logs and tracing."
+  },
+  {
+   "name": "New Relic",
+   "category": "monitoring",
+   "packages": {
+    "pypi": [
+     "^newrelic$"
+    ],
+    "npm": [
+     "^newrelic$"
+    ]
+   },
+   "about": "Application monitoring."
+  },
+  {
+   "name": "OpenTelemetry exporter",
+   "category": "monitoring",
+   "packages": {
+    "pypi": [
+     "^opentelemetry-exporter"
+    ],
+    "npm": [
+     "^@opentelemetry/exporter"
+    ]
+   },
+   "about": "Sends traces/metrics to an observability backend."
+  },
+  {
+   "name": "LangWatch / LangSmith / Langfuse",
+   "category": "monitoring",
+   "hosts": [
+    "(^|\\.)(langwatch\\.ai|smith\\.langchain\\.com|langfuse\\.com)$"
+   ],
+   "packages": {
+    "pypi": [
+     "^(langwatch|langsmith|langfuse)$"
+    ],
+    "npm": [
+     "^(langwatch|langsmith|langfuse)"
+    ]
+   },
+   "about": "LLM call tracing and evaluation."
+  },
+  {
+   "name": "PostHog",
+   "category": "analytics",
+   "hosts": [
+    "(^|\\.)posthog\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^posthog$"
+    ],
+    "npm": [
+     "^posthog"
+    ]
+   },
+   "about": "Product analytics and feature flags."
+  },
+  {
+   "name": "Segment",
+   "category": "analytics",
+   "hosts": [
+    "api\\.segment\\.io$"
+   ],
+   "packages": {
+    "pypi": [
+     "^analytics-python$",
+     "^segment-analytics-python$"
+    ],
+    "npm": [
+     "^@segment/"
+    ]
+   },
+   "about": "Customer analytics pipeline."
+  },
+  {
+   "name": "Mixpanel",
+   "category": "analytics",
+   "hosts": [
+    "(^|\\.)mixpanel\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^mixpanel$"
+    ],
+    "npm": [
+     "^mixpanel"
+    ]
+   },
+   "about": "Product analytics."
+  },
+  {
+   "name": "Amplitude",
+   "category": "analytics",
+   "hosts": [
+    "(^|\\.)amplitude\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^amplitude"
+    ],
+    "npm": [
+     "^@amplitude/"
+    ]
+   },
+   "about": "Product analytics."
+  },
+  {
+   "name": "Meta (Facebook) Graph / Conversions API",
+   "category": "marketing",
+   "hosts": [
+    "graph\\.facebook\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^facebook-business$"
+    ],
+    "npm": [
+     "facebook-nodejs-business-sdk"
+    ]
+   },
+   "about": "Facebook/Instagram APIs and ad conversion tracking."
+  },
+  {
+   "name": "Google Ads / Analytics",
+   "category": "marketing",
+   "hosts": [
+    "googleads\\.googleapis\\.com$",
+    "(^|\\.)google-analytics\\.com$",
+    "analyticsdata\\.googleapis\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^google-ads$",
+     "^google-analytics-"
+    ],
+    "npm": [
+     "^google-ads-api$"
+    ]
+   },
+   "about": "Google Ads and Analytics APIs."
+  },
+  {
+   "name": "GitHub API",
+   "category": "developer platform",
+   "hosts": [
+    "api\\.github\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^(PyGithub|githubkit|ghapi)$"
+    ],
+    "npm": [
+     "^@octokit/",
+     "^octokit$"
+    ],
+    "go": [
+     "google/go-github"
+    ]
+   },
+   "about": "Reads or changes GitHub repos, issues, PRs."
+  },
+  {
+   "name": "Shopify",
+   "category": "commerce",
+   "hosts": [
+    "\\.myshopify\\.com$",
+    "(^|\\.)shopify\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^ShopifyAPI$"
+    ],
+    "npm": [
+     "^@shopify/"
+    ]
+   },
+   "about": "E-commerce store APIs."
+  },
+  {
+   "name": "Notion",
+   "category": "productivity",
+   "hosts": [
+    "api\\.notion\\.com$"
+   ],
+   "packages": {
+    "pypi": [
+     "^notion-client$"
+    ],
+    "npm": [
+     "^@notionhq/"
+    ]
+   },
+   "about": "Notion workspace API."
+  },
+  {
+   "name": "Google Drive / Workspace",
+   "category": "productivity",
+   "hosts": [
+    "www\\.googleapis\\.com$",
+    "docs\\.google\\.com$"
+   ],
+   "about": "Google Drive, Docs and Sheets APIs.",
+   "packages": {}
+  },
+  {
+   "name": "Firecrawl",
+   "category": "web data",
+   "hosts": [
+    "(^|\\.)firecrawl\\.dev$"
+   ],
+   "packages": {
+    "pypi": [
+     "^firecrawl"
+    ],
+    "npm": [
+     "firecrawl"
+    ]
+   },
+   "about": "Web scraping/crawling API."
+  },
+  {
+   "name": "Instagram / Meta",
+   "category": "social",
+   "hosts": [
+    "(^|\\.)instagram\\.com$",
+    "graph\\.instagram\\.com$"
+   ],
+   "about": "Instagram APIs.",
+   "packages": {}
+  },
+  {
+   "name": "MCP server (remote tools)",
+   "category": "AI / LLM",
+   "packages": {
+    "pypi": [
+     "^mcp$"
+    ],
+    "npm": [
+     "^@modelcontextprotocol/"
+    ]
+   },
+   "about": "Calls tools on a Model Context Protocol server.",
+   "symbols": [
+    "(^|\\.)client(\\.|$)",
+    "ClientSession",
+    "_client$",
+    "streamablehttp_client",
+    "sse_client",
+    "stdio_client"
+   ]
+  }
+ ],
+ "network_clients": {
+  "pypi": [
+   "^requests$",
+   "^httpx$",
+   "^aiohttp$",
+   "^urllib3$",
+   "^urllib\\.request$",
+   "^http\\.client$",
+   "^socket$",
+   "^websockets?$",
+   "^grpcio$",
+   "^grpc$",
+   "^pycurl$",
+   "^ftplib$",
+   "^paramiko$",
+   "^playwright$",
+   "^selenium$"
+  ],
+  "npm": [
+   "^axios$",
+   "^node-fetch$",
+   "^got$",
+   "^ky$",
+   "^superagent$",
+   "^undici$",
+   "^cross-fetch$",
+   "^isomorphic-fetch$",
+   "^(node:)?https?$",
+   "^(node:)?net$",
+   "^ws$",
+   "^socket\\.io-client$",
+   "^@grpc/",
+   "^<global>\\.fetch$",
+   "^<global>\\.XMLHttpRequest$",
+   "^<global>\\.WebSocket$",
+   "^puppeteer",
+   "^playwright"
+  ],
+  "go": [
+   "^net/http$",
+   "^net$",
+   "^github\\.com/go-resty/resty",
+   "^google\\.golang\\.org/grpc",
+   "^github\\.com/gorilla/websocket"
+  ],
+  "maven": [
+   "^java\\.net\\.http$",
+   "^java\\.net$",
+   "^okhttp3",
+   "^com\\.squareup\\.okhttp",
+   "^retrofit2",
+   "^org\\.apache\\.http",
+   "^org\\.apache\\.hc\\.",
+   "^org\\.springframework\\.web\\.(client|reactive)",
+   "^io\\.grpc",
+   "^feign"
+  ],
+  "cargo": [
+   "^reqwest$",
+   "^hyper$",
+   "^ureq$",
+   "^surf$",
+   "^tonic$",
+   "^tokio-tungstenite$",
+   "^awc$"
+  ],
+  "gem": [
+   "^net/http$",
+   "^faraday$",
+   "^httparty$",
+   "^rest-client$",
+   "^excon$",
+   "^typhoeus$",
+   "^open-uri$"
+  ],
+  "composer": [
+   "^guzzlehttp/",
+   "^symfony/http-client$",
+   "^<global>\\.curl_",
+   "^<global>\\.file_get_contents$"
+  ],
+  "nuget": [
+   "^System\\.Net\\.Http$",
+   "^RestSharp$",
+   "^Flurl",
+   "^Grpc\\."
+  ]
+ }
+}
