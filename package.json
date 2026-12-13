@@ -1,0 +1,137 @@
+{
+ "name": "egresslens",
+ "displayName": "EgressLens",
+ "description": "See every network call your code makes: which external services, where, and what you need to run it. For anyone new to a codebase.",
+ "version": "0.1.0",
+ "publisher": "egresslens",
+ "license": "MIT",
+ "engines": {
+  "vscode": "^1.100.0"
+ },
+ "categories": [
+  "Other",
+  "Visualization"
+ ],
+ "keywords": [
+  "network",
+  "egress",
+  "api",
+  "onboarding",
+  "dependencies",
+  "services",
+  "http"
+ ],
+ "activationEvents": [
+  "onStartupFinished"
+ ],
+ "main": "./out/extension.js",
+ "contributes": {
+  "viewsContainers": {
+   "activitybar": [
+    {
+     "id": "egresslens",
+     "title": "EgressLens",
+     "icon": "media/egresslens.svg"
+    }
+   ]
+  },
+  "views": {
+   "egresslens": [
+    {
+     "id": "egresslens.services",
+     "name": "External services"
+    },
+    {
+     "id": "egresslens.env",
+     "name": "Needed to run locally"
+    }
+   ]
+  },
+  "viewsWelcome": [
+   {
+    "view": "egresslens.services",
+    "contents": "Scanning this project for network calls\u2026\n[Scan now](command:egresslens.scan)"
+   }
+  ],
+  "commands": [
+   {
+    "command": "egresslens.scan",
+    "title": "EgressLens: Rescan project",
+    "icon": "$(refresh)"
+   },
+   {
+    "command": "egresslens.copyNotes",
+    "title": "EgressLens: Copy onboarding notes (Markdown)",
+    "icon": "$(copy)"
+   },
+   {
+    "command": "egresslens.toggleSetup",
+    "title": "EgressLens: Show/hide client setup lines",
+    "icon": "$(filter)"
+   }
+  ],
+  "menus": {
+   "view/title": [
+    {
+     "command": "egresslens.copyNotes",
+     "when": "view == egresslens.services",
+     "group": "navigation@1"
+    },
+    {
+     "command": "egresslens.toggleSetup",
+     "when": "view == egresslens.services",
+     "group": "navigation@2"
+    },
+    {
+     "command": "egresslens.scan",
+     "when": "view == egresslens.services",
+     "group": "navigation@3"
+    }
+   ],
+   "commandPalette": [
+    {
+     "command": "egresslens.toggleSetup",
+     "when": "false"
+    }
+   ]
+  },
+  "configuration": {
+   "title": "EgressLens",
+   "properties": {
+    "egresslens.includeTests": {
+     "type": "boolean",
+     "default": false,
+     "description": "Also scan test files (they usually call mocks, not real services)."
+    },
+    "egresslens.codeLens": {
+     "type": "boolean",
+     "default": true,
+     "description": "Show which service a line calls, above the line."
+    },
+    "egresslens.binaryPath": {
+     "type": "string",
+     "default": "",
+     "description": "Path to an egresslens core binary (for development). Empty: use the bundled one."
+    }
+   }
+  }
+ },
+ "scripts": {
+  "vscode:prepublish": "npm run compile",
+  "compile": "tsc -p ./",
+  "lint": "eslint",
+  "watch": "tsc -watch -p ./",
+  "build:core": "cargo build --release --manifest-path core/Cargo.toml && node scripts/copy-binary.js",
+  "test": "npm run compile && node test/run.js"
+ },
+ "devDependencies": {
+  "@eslint/js": "^9.13.0",
+  "@stylistic/eslint-plugin": "^2.9.0",
+  "@types/node": "^22",
+  "@types/vscode": "^1.100.0",
+  "@vscode/test-electron": "^3.1.0",
+  "eslint": "^9.13.0",
+  "typescript": "^5.8.2",
+  "typescript-eslint": "^8.26.0"
+ }
+}

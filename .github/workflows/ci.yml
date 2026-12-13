@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --manifest-path core/Cargo.toml
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run build:core
+      - run: npx eslint src
+      # VS Code needs a display; xvfb provides one on Linux
+      - run: xvfb-run -a npm test
+
+  package:
+    # one VSIX per platform, each with its own native scanner (like rust-analyzer and Ruff)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { os: macos-14, rust: aarch64-apple-darwin, vscode: darwin-arm64 }
+          - { os: macos-13, rust: x86_64-apple-darwin, vscode: darwin-x64 }
+          - { os: ubuntu-latest, rust: x86_64-unknown-linux-gnu, vscode: linux-x64 }
+          - { os: ubuntu-24.04-arm, rust: aarch64-unknown-linux-gnu, vscode: linux-arm64 }
+          - { os: windows-latest, rust: x86_64-pc-windows-msvc, vscode: win32-x64 }
+          - { os: windows-latest, rust: aarch64-pc-windows-msvc, vscode: win32-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.rust }}" }
+      - run: cargo build --release --manifest-path core/Cargo.toml --target ${{ matrix.rust }}
+      - name: bundle the scanner
+        shell: bash
+        run: |
+          mkdir -p bin
+          exe=egresslens; [[ "${{ matrix.vscode }}" == win32-* ]] && exe=egresslens.exe
+          cp core/target/${{ matrix.rust }}/release/$exe bin/$exe
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx @vscode/vsce package --target ${{ matrix.vscode }} -o egresslens-${{ matrix.vscode }}.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: egresslens-${{ matrix.vscode }}
+          path: egresslens-${{ matrix.vscode }}.vsix

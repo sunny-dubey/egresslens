@@ -1,0 +1,104 @@
+// Runs the Rust core and streams its JSON-lines output into the model.
+import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as readline from 'readline';
+import * as vscode from 'vscode';
+import { FileResult, Model } from './model';
+
+const EXE = process.platform === 'win32' ? 'egresslens.exe' : 'egresslens';
+
+/** The core binary: a configured path, the one bundled in the extension, or a local dev build. */
+export function findBinary(context: vscode.ExtensionContext): string | undefined {
+	const configured = vscode.workspace.getConfiguration('egresslens').get<string>('binaryPath');
+	const candidates = [
+		configured,
+		context.asAbsolutePath(path.join('bin', EXE)),
+		context.asAbsolutePath(path.join('core', 'target', 'release', EXE)),
+	].filter((p): p is string => !!p);
+	return candidates.find(p => fs.existsSync(p));
+}
+
+export class Scanner {
+	private running: ReturnType<typeof spawn> | undefined;
+
+	constructor(
+		private readonly binary: string,
+		private readonly root: string,
+		private readonly cacheFile: string,
+		private readonly model: Model,
+		private readonly log: vscode.OutputChannel,
+	) {}
+
+	/** Whole project. Results stream in, so the views fill up while a big repo is still scanning. */
+	scanAll(): Promise<void> {
+		this.running?.kill();
+		this.model.clear();
+		this.model.scanning = true;
+		this.model.notify();
+		return this.run([], () => { /* new results only add */ });
+	}
+
+	/** Just these files (after a save): drop their old results first, since only files with findings are reported. */
+	scanFiles(rels: string[]): Promise<void> {
+		for (const r of rels) {
+			this.model.remove(r);
+		}
+		return this.run(rels.flatMap(r => ['--only', r]), () => undefined);
+	}
+
+	private run(extra: string[], _onStart: () => void): Promise<void> {
+		const args = ['scan', this.root, '--cache', this.cacheFile, ...extra];
+		if (vscode.workspace.getConfiguration('egresslens').get<boolean>('includeTests')) {
+			args.push('--tests');
+		}
+		const started = Date.now();
+		return new Promise(resolve => {
+			const proc = spawn(this.binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+			if (extra.length === 0) {
+				this.running = proc;
+			}
+			let pending = false;
+			const refresh = () => {
+				if (!pending) {
+					pending = true;
+					setTimeout(() => { pending = false; this.model.notify(); }, 150);
+				}
+			};
+			readline.createInterface({ input: proc.stdout! }).on('line', line => {
+				let msg: (FileResult & { type: string }) | { type: 'done'; files: number; parsed: number; ms: number };
+				try {
+					msg = JSON.parse(line);
+				} catch {
+					return;
+				}
+				if (msg.type === 'file') {
+					this.model.set(msg as FileResult);
+					refresh();
+				} else if (msg.type === 'done' && extra.length === 0) {
+					const d = msg as { files: number; parsed: number; ms: number };
+					this.model.stats = { files: d.files, parsed: d.parsed, ms: d.ms };
+					this.log.appendLine(`scanned ${d.files} files (${d.parsed} parsed) in ${d.ms} ms`);
+				}
+			});
+			proc.stderr!.on('data', b => this.log.append(b.toString()));
+			proc.on('error', err => {
+				this.log.appendLine(`could not run ${this.binary}: ${err.message}`);
+				vscode.window.showErrorMessage(`EgressLens couldn't start its scanner: ${err.message}`);
+			});
+			proc.on('close', () => {
+				if (extra.length === 0) {
+					this.model.scanning = false;
+					this.running = undefined;
+				}
+				this.log.appendLine(`scan finished in ${Date.now() - started} ms`);
+				this.model.notify();
+				resolve();
+			});
+		});
+	}
+
+	dispose(): void {
+		this.running?.kill();
+	}
+}
