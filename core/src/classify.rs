@@ -1,0 +1,179 @@
+//! The project's own calls -> findings. A call is reported when it reaches the network:
+//!   - directly, through a built-in network function: named by its destination (URL host, request
+//!     object, a URL in the same function, the config it comes from), else "address decided at runtime"
+//!   - through a package whose called function reaches the network (graph.rs): named by the package,
+//!     described by the package's own metadata
+//! Calls into the project's own functions are not findings: their network calls are found where
+//! they happen.
+
+use crate::deps::Resolver;
+use crate::extract::{EnvRead, FileFacts};
+use crate::graph::{self, Target, Verdict};
+use crate::lang::Lang;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+pub const RUNTIME: &str = "address decided at runtime";
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CallSite {
+    pub line: usize,
+    pub col: usize,
+    pub end_line: usize,
+    pub end_col: usize,
+    pub function: String,
+    pub symbol: String,
+    /// the package (or built-in module) the call goes through
+    pub package: String,
+    /// what the user sees as the service: a package, a host, a config name, or RUNTIME
+    pub service: String,
+    /// "package" | "HTTP API" | "internal service" | "address from config" | RUNTIME
+    pub category: String,
+    pub about: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub homepage: String,
+    /// hosts the package's own code talks to ("api.stripe.com")
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// how it was recognised: "package" | "URL argument" | "request object" | "URL in function" |
+    /// "configuration" | "built-in network call"
+    pub via: String,
+    /// "call" | "client setup"
+    pub kind: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct FileResult {
+    pub path: String,
+    pub lang: String,
+    pub calls: Vec<CallSite>,
+    pub env: Vec<EnvRead>,
+}
+
+/// What belongs to the project itself.
+pub struct Project {
+    pub local_roots: HashSet<String>,
+    pub go_modules: Vec<String>,
+}
+
+impl Project {
+    pub fn is_own(&self, lang: Lang, spec: &str) -> bool {
+        match lang {
+            Lang::Python => spec.starts_with('.') || self.local_roots.contains(spec.split('.').next().unwrap_or("")),
+            Lang::Go => self.go_modules.iter().any(|m| spec == m || spec.starts_with(&format!("{m}/"))),
+            _ => spec.starts_with('.') || spec.starts_with('/') || spec.starts_with("@/") || spec.starts_with("~/") || spec.starts_with('#'),
+        }
+    }
+}
+
+fn host_category(h: &str) -> &'static str {
+    if h.ends_with(".svc") || h.contains(".svc.") || h.ends_with(".local") || h.ends_with(".internal") || h.ends_with(".cluster.local") {
+        "internal service"
+    } else {
+        "HTTP API"
+    }
+}
+
+pub struct Ctx<'a> {
+    pub resolver: &'a mut Resolver,
+    pub project: &'a Project,
+    pub root: &'a Path,
+    /// package -> calls that couldn't be judged (not installed)
+    pub unchecked: &'a mut HashMap<String, usize>,
+    /// packages reached, for the report
+    pub used: &'a mut HashMap<String, (crate::deps::Located, std::sync::Arc<graph::Summary>, usize)>,
+}
+
+pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
+    let lang = Lang::from_path(&f.path).unwrap_or(Lang::Python);
+    let from = ctx.root.join(&f.path).parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.root.to_path_buf());
+    let fields = f.fields.clone();
+    let project = ctx.project;
+    let is_own = |spec: &str| project.is_own(lang, spec);
+    // hosts claimed by a call's own URL argument, per function
+    let mut claimed: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for c in &f.calls {
+        if let Some(h) = &c.url_host {
+            claimed.entry(c.func.as_str()).or_default().insert(h.as_str());
+        }
+    }
+    let mut out = vec![];
+    for c in &f.calls {
+        let kind = if c.ctor { "client setup" } else { "call" };
+        let symbol = match &c.spec { Some(s) if !c.path.is_empty() => format!("{s}.{}", c.path), Some(s) => s.clone(), None => c.path.clone() };
+        let base = |service: String, category: &str, about: String, via: &str, package: String| CallSite {
+            line: c.line, col: c.col, end_line: c.end_line, end_col: c.end_col, function: c.func.clone(), symbol: symbol.clone(),
+            package, service, category: category.into(), about, homepage: String::new(), hosts: vec![], via: via.into(), kind: kind.into(),
+        };
+        match graph::target(lang, c, &fields, &is_own) {
+            Target::Seed => {
+                let module = c.spec.clone().unwrap_or_default();
+                let site = if let Some(h) = &c.url_host {
+                    base(h.clone(), host_category(h), "An HTTP API called directly by URL.".into(), "URL argument", module)
+                } else if let Some(h) = &c.bound_host {
+                    base(h.clone(), host_category(h), "An HTTP API called directly by URL.".into(), "request object", module)
+                } else if let Some(h) = {
+                    // a single host in the same function that no other call already claimed
+                    let mine: HashSet<&str> = f.urls.iter().filter(|(fun, _, _)| fun == &c.func).map(|(_, h, _)| h.as_str())
+                        .filter(|h| !claimed.get(c.func.as_str()).map(|s| s.contains(h)).unwrap_or(false)).collect();
+                    if mine.len() == 1 { mine.into_iter().next().map(|s| s.to_string()) } else { None }
+                } {
+                    base(h.clone(), host_category(&h), "An HTTP API called directly by URL.".into(), "URL in function", module)
+                } else if let Some(cfg) = &c.cfg {
+                    base(cfg.clone(), "address from config", format!("The address comes from configuration: {cfg}."), "configuration", module)
+                } else {
+                    base(RUNTIME.into(), RUNTIME, "A network call whose address is built at runtime.".into(), "built-in network call", module)
+                };
+                out.push(site);
+            }
+            Target::External(spec, path) => match ctx.resolver.verdict(lang, &spec, &path, &from) {
+                v @ (Verdict::Net | Verdict::Client) => {
+                    let Some((loc, sum)) = ctx.resolver.summary(lang, &spec, &from) else { continue };
+                    let e = ctx.used.entry(loc.name.clone()).or_insert_with(|| (loc.clone(), sum.clone(), 0));
+                    e.2 += 1;
+                    // the destination is the most useful name when the code shows it; a package with its own
+                    // hosts built in is a service SDK; a generic client with no destination in sight is "runtime"
+                    let in_fn = {
+                        let mine: HashSet<&str> = f.urls.iter().filter(|(fun, _, _)| fun == &c.func).map(|(_, h, _)| h.as_str())
+                            .filter(|h| !claimed.get(c.func.as_str()).map(|s| s.contains(h)).unwrap_or(false)).collect();
+                        if mine.len() == 1 { mine.into_iter().next().map(|s| s.to_string()) } else { None }
+                    };
+                    let pkg_about = if !loc.meta.summary.is_empty() { loc.meta.summary.clone() } else if !sum.via.is_empty() {
+                        format!("A package that makes network calls via {}.", sum.via.join(", "))
+                    } else { "A package that makes network calls.".into() };
+                    let mut site = if let Some(h) = &c.url_host {
+                        base(h.clone(), host_category(h), format!("Called through {} by URL.", loc.name), "URL argument", loc.name.clone())
+                    } else if let Some(h) = &c.bound_host {
+                        base(h.clone(), host_category(h), format!("Called through {} by URL.", loc.name), "request object", loc.name.clone())
+                    } else if !sum.hosts.is_empty() {
+                        base(loc.name.clone(), "package", pkg_about, "package", loc.name.clone())
+                    } else if let Some(h) = in_fn {
+                        base(h.clone(), host_category(&h), format!("Called through {} by URL.", loc.name), "URL in function", loc.name.clone())
+                    } else if let Some(cfg) = &c.cfg {
+                        base(cfg.clone(), "address from config", format!("Called through {}; the address comes from configuration: {cfg}.", loc.name),
+                            "configuration", loc.name.clone())
+                    } else {
+                        base(loc.name.clone(), "package", pkg_about, "package", loc.name.clone())
+                    };
+                    site.homepage = loc.meta.homepage.clone();
+                    site.hosts = sum.hosts.iter().take(3).cloned().collect();
+                    if v == Verdict::Client {
+                        site.kind = "client setup".into();
+                    }
+                    out.push(site);
+                }
+                Verdict::Unchecked => {
+                    *ctx.unchecked.entry(graph::package_of(lang, &spec)).or_default() += 1;
+                }
+                Verdict::NotNet => {}
+            },
+            _ => {}
+        }
+    }
+    // one finding per line and service; a call beats a client setup on the same line
+    out.sort_by_key(|c| (c.line, if c.kind == "call" { 0 } else { 1 }));
+    let mut seen = HashSet::new();
+    out.retain(|c| seen.insert((c.line, c.service.clone())));
+    FileResult { path: f.path.clone(), lang: f.lang.clone(), calls: out, env: f.env.clone() }
+}

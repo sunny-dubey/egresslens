@@ -1,33 +1,41 @@
-//! egresslens scan <root> [--cache FILE] [--tests] [--only REL ...] [--threads N]
+//! egresslens scan <root> [--cache FILE] [--tests] [--only REL ...] [--threads N] [--python-site DIR] [--fetch]
 //!
-//! Prints one JSON object per line, as files finish (so an editor can show results immediately):
-//!   {"type":"file", "path", "lang", "calls":[...], "env":[...]}     only for files with findings
-//!   {"type":"done", "files", "parsed", "prefiltered", "cached", "skipped_large", "ms"}
+//! Prints one JSON object per line, as results are ready:
+//!   {"type":"file", "path", "lang", "calls":[...], "env":[...]}     files with findings
+//!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...]}
+//!   {"type":"done", ...stats}
 //!
-//! Speed: a parallel .gitignore-aware walk (ripgrep's `ignore` crate); a byte-level prefilter
-//! (Aho-Corasick) so only files that mention a known client, package, URL or env accessor are
-//! parsed; native tree-sitter on every core (rayon); and a cache keyed by size + mtime.
+//! No list of services: a call is network if it reaches one of the language's built-in outbound
+//! network functions, directly or through the package code it calls (graph.rs, deps.rs).
+//!
+//!   phase 1  walk (gitignore-aware, parallel) + a byte-level import scan of every file
+//!   phase 2  summarise the third-party packages those imports name (cached machine-wide)
+//!   phase 3  parse only files that use a network package, a built-in network module or env vars;
+//!            classify their calls; stream results
 
-mod analyze;
-mod catalog;
+mod classify;
 mod deps;
+mod extract;
+mod fetch;
+mod graph;
 mod lang;
 
-use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
-use analyze::FileResult;
-use catalog::Catalog;
+use classify::{Ctx, FileResult, Project};
+use extract::FileFacts;
 use lang::Lang;
 use rayon::prelude::*;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
+const CACHE_VERSION: &str = "c11";
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target", ".next", ".nuxt", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "third_party", ".git", "out", "bower_components", "Pods"];
 
@@ -35,16 +43,16 @@ const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target"
 struct CacheEntry {
     size: u64,
     mtime: u128,
-    result: Option<FileResult>,
+    imports: Vec<String>,
+    /// mentions a built-in network module or env accessor
+    seedy: bool,
+    facts: Option<FileFacts>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct Cache {
     version: String,
     files: HashMap<String, CacheEntry>,
-    /// dependency verdicts, keyed by installed location + version
-    #[serde(default)]
-    packages: deps::Cache,
 }
 
 struct Opts {
@@ -54,12 +62,12 @@ struct Opts {
     only: Vec<String>,
     threads: usize,
     python_site: Option<PathBuf>,
-    no_deps: bool,
+    fetch: bool,
 }
 
 fn parse_args() -> Opts {
     let mut args = std::env::args().skip(1);
-    let mut o = Opts { root: PathBuf::from("."), cache: None, tests: false, only: vec![], threads: 0, python_site: None, no_deps: false };
+    let mut o = Opts { root: PathBuf::from("."), cache: None, tests: false, only: vec![], threads: 0, python_site: None, fetch: false };
     let mut positional = vec![];
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -68,9 +76,9 @@ fn parse_args() -> Opts {
             "--threads" => o.threads = args.next().and_then(|s| s.parse().ok()).unwrap_or(0),
             "--only" => o.only.extend(args.next()),
             "--python-site" => o.python_site = args.next().map(PathBuf::from),
-            "--no-deps" => o.no_deps = true,
+            "--fetch" => o.fetch = true,
             "-h" | "--help" => {
-                eprintln!("usage: egresslens scan <root> [--cache FILE] [--tests] [--only REL]... [--threads N] [--python-site DIR] [--no-deps]");
+                eprintln!("usage: egresslens scan <root> [--cache FILE] [--tests] [--only REL]... [--threads N] [--python-site DIR] [--fetch]");
                 std::process::exit(0);
             }
             _ => positional.push(a),
@@ -115,32 +123,20 @@ fn walk(root: &Path, tests: bool) -> Vec<(String, Lang)> {
     v
 }
 
-fn prefilters(cat: &Catalog) -> HashMap<&'static str, AhoCorasick> {
-    let mut m = HashMap::new();
-    for eco in ["pypi", "npm", "go"] {
-        let toks: Vec<String> = cat.tokens.get(eco).cloned().unwrap_or_default();
-        let ac = AhoCorasickBuilder::new().ascii_case_insensitive(true).match_kind(MatchKind::LeftmostFirst).build(&toks).unwrap();
-        m.insert(eco, ac);
-    }
-    m
-}
-
-/// The project's own import roots, so its packages are never reported as third-party.
-fn project_info(root: &Path, files: &[(String, Lang)]) -> analyze::Project {
+/// The project's own import roots, so its packages are never treated as dependencies.
+fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
     const CONTAINERS: &[&str] = &["src", "lib", "python", "packages", "apps", "libs", "backend", "server", "services"];
-    let mut local_roots = std::collections::HashSet::new();
+    let mut local_roots = HashSet::new();
     for (rel, lang) in files {
         if *lang != Lang::Python {
             continue;
         }
         let parts: Vec<&str> = rel.split('/').collect();
-        let first = parts[0].trim_end_matches(".py");
-        local_roots.insert(first.to_string());
+        local_roots.insert(parts[0].trim_end_matches(".py").to_string());
         if parts.len() > 1 && CONTAINERS.contains(&parts[0]) {
             local_roots.insert(parts[1].trim_end_matches(".py").to_string());
         }
     }
-    // top-level folders and modules (tests/, scripts/, conftest.py...) are the project's own too
     if let Ok(rd) = std::fs::read_dir(root) {
         for e in rd.flatten() {
             if let Some(n) = e.file_name().to_str() {
@@ -153,8 +149,7 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> analyze::Project {
         }
     }
     let mut go_modules = vec![];
-    let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build();
-    for e in walker.flatten() {
+    for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build().flatten() {
         if e.file_name() == "go.mod" {
             if let Ok(t) = std::fs::read_to_string(e.path()) {
                 if let Some(line) = t.lines().find(|l| l.trim_start().starts_with("module ")) {
@@ -163,21 +158,79 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> analyze::Project {
             }
         }
     }
-    analyze::Project { local_roots, go_modules }
+    Project { local_roots, go_modules }
+}
+
+/// Phase 1: imports without parsing.
+fn quick_imports(lang: Lang, src: &[u8]) -> Vec<String> {
+    static PY: OnceLock<Regex> = OnceLock::new();
+    static JS: OnceLock<Regex> = OnceLock::new();
+    static GO: OnceLock<Regex> = OnceLock::new();
+    let text = String::from_utf8_lossy(src);
+    let mut out = vec![];
+    match lang {
+        Lang::Python => {
+            let re = PY.get_or_init(|| Regex::new(r"(?m)^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))").unwrap());
+            for c in re.captures_iter(&text) {
+                if let Some(m) = c.get(1) {
+                    out.push(m.as_str().to_string());
+                } else if let Some(m) = c.get(2) {
+                    out.extend(m.as_str().split(',').map(|s| s.trim().to_string()));
+                }
+            }
+        }
+        Lang::Go => {
+            let re = GO.get_or_init(|| Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([\w.\-~/]+)"[ \t]*$"#).unwrap());
+            out.extend(re.captures_iter(&text).map(|c| c[1].to_string()));
+        }
+        _ => {
+            let re = JS.get_or_init(|| Regex::new(r#"(?:\bfrom\s*|\brequire\(\s*|\bimport\(\s*|\bimport\s+)['"]([^'"\n]+)['"]"#).unwrap());
+            out.extend(re.captures_iter(&text).map(|c| c[1].to_string()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn seedy(lang: Lang, src: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(src);
+    lang.seed_tokens().iter().chain(lang.env_tokens()).any(|tok| t.contains(tok))
 }
 
 thread_local! {
     static PARSERS: RefCell<HashMap<Lang, tree_sitter::Parser>> = RefCell::new(HashMap::new());
 }
 
+fn parse(rel: &str, lang: Lang, src: &[u8]) -> FileFacts {
+    PARSERS.with(|ps| {
+        let mut ps = ps.borrow_mut();
+        let p = ps.entry(lang).or_insert_with(|| {
+            let mut p = tree_sitter::Parser::new();
+            p.set_language(&lang.grammar()).expect("grammar/runtime version mismatch");
+            p
+        });
+        extract::extract(rel, lang, src, p)
+    })
+}
+
+type PkgKey = (Lang, String, PathBuf);
+
+fn pkg_key(lang: Lang, spec: &str, from: &Path) -> PkgKey {
+    (lang, graph::package_of(lang, spec), if lang.ecosystem() == "npm" { from.to_path_buf() } else { PathBuf::new() })
+}
+
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("tokens") {
-        // debugging aid: the prefilter tokens for one ecosystem
-        let cat = Catalog::load(include_str!("../data/services.json"));
-        let eco = std::env::args().nth(2).unwrap_or_else(|| "go".into());
-        let mut t = cat.tokens.get(eco.as_str()).cloned().unwrap_or_default();
-        t.sort();
-        println!("{}", serde_json::to_string(&t).unwrap());
+    // `egresslens facts FILE`: what the extractor sees in one file (for debugging detection)
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(|s| s.as_str()) == Some("facts") {
+        for f in &argv[2..] {
+            let Some(lang) = Lang::from_path(f) else { continue };
+            let src = std::fs::read(f).unwrap_or_default();
+            let mut p = tree_sitter::Parser::new();
+            p.set_language(&lang.grammar()).expect("grammar");
+            println!("{}", serde_json::to_string_pretty(&extract::extract(f, lang, &src, &mut p)).unwrap());
+        }
         return;
     }
     let o = parse_args();
@@ -186,203 +239,154 @@ fn main() {
         eprintln!("egresslens: no such directory {}", o.root.display());
         std::process::exit(2)
     });
-    let cat = Catalog::load(include_str!("../data/services.json"));
-    let filters = prefilters(&cat);
-    // for verification only: proves the prefilter drops no detections
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(o.threads).stack_size(16 << 20).build_global();
     let no_prefilter = std::env::var("EGRESSLENS_NO_PREFILTER").is_ok();
-    let cache_version = format!("{}-{}", env!("CARGO_PKG_VERSION"), include_str!("../data/services.json").len());
     let mut cache: Cache = o.cache.as_ref().and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if cache.version != cache_version {
-        cache = Cache { version: cache_version, files: HashMap::new(), packages: HashMap::new() };
+    if cache.version != CACHE_VERSION {
+        cache = Cache { version: CACHE_VERSION.into(), files: HashMap::new() };
     }
-    let files = if o.only.is_empty() {
-        walk(&root, o.tests)
-    } else {
+    let all_files = walk(&root, o.tests);
+    let files: Vec<(String, Lang)> = if o.only.is_empty() { all_files.clone() } else {
         o.only.iter().filter_map(|r| Lang::from_path(r).map(|l| (r.clone(), l))).collect()
     };
-    let project = project_info(&root, &files);
-    if o.threads > 0 {
-        let _ = rayon::ThreadPoolBuilder::new().num_threads(o.threads).stack_size(16 << 20).build_global();
-    } else {
-        let _ = rayon::ThreadPoolBuilder::new().stack_size(16 << 20).build_global();
-    }
-    let (parsed, prefiltered, cached, large) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
-    let new_cache: Mutex<HashMap<String, CacheEntry>> = Mutex::new(HashMap::new());
-    let unknowns: Mutex<Vec<(String, Lang, analyze::UnknownCall)>> = Mutex::new(vec![]);
-    let collect = |rel: &str, lang: Lang, r: &FileResult| {
-        if !r.unknown.is_empty() {
-            let mut u = unknowns.lock().unwrap();
-            u.extend(r.unknown.iter().map(|x| (rel.to_string(), lang, x.clone())));
-        }
-    };
-    let out = Mutex::new(std::io::BufWriter::new(std::io::stdout()));
-    let emit = |r: &FileResult| {
-        if r.calls.is_empty() && r.env.is_empty() {
-            return;
-        }
-        let mut v = serde_json::to_value(r).unwrap();
-        v["type"] = "file".into();
-        let mut w = out.lock().unwrap();
-        let _ = writeln!(w, "{}", v);
-        let _ = w.flush();
-    };
+    let project = project_info(&root, &all_files);
+    let dir_of = |rel: &str| root.join(rel).parent().map(|p| p.to_path_buf()).unwrap_or_else(|| root.clone());
 
-    files.par_iter().for_each(|(rel, lang)| {
+    // ---------------------------------------------------------------- phase 1: imports
+    let large = AtomicUsize::new(0);
+    let cached = AtomicUsize::new(0);
+    type Entry = (String, Lang, Option<CacheEntry>, Option<Vec<u8>>);
+    let entries: Vec<Entry> = files.par_iter().map(|(rel, lang)| {
         let full = root.join(rel);
-        let Ok(meta) = std::fs::metadata(&full) else { return };
+        let Ok(meta) = std::fs::metadata(&full) else { return (rel.clone(), *lang, None, None) };
         let size = meta.len();
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
         if let Some(c) = cache.files.get(rel) {
             if c.size == size && c.mtime == mtime {
                 cached.fetch_add(1, Ordering::Relaxed);
-                if let Some(r) = &c.result {
-                    emit(r);
-                    collect(rel, *lang, r);
-                }
-                new_cache.lock().unwrap().insert(rel.clone(), c.clone());
-                return;
+                return (rel.clone(), *lang, Some(c.clone()), None);
             }
         }
-        let store = |r: Option<FileResult>| {
-            new_cache.lock().unwrap().insert(rel.clone(), CacheEntry { size, mtime, result: r });
-        };
         if size > MAX_BYTES {
             large.fetch_add(1, Ordering::Relaxed);
-            return store(None);
+            return (rel.clone(), *lang, None, None);
         }
-        let Ok(src) = std::fs::read(&full) else { return };
+        let Ok(src) = std::fs::read(&full) else { return (rel.clone(), *lang, None, None) };
         let lines = src.iter().filter(|&&b| b == b'\n').count().max(1);
         if src.len() / lines > 400 {
             large.fetch_add(1, Ordering::Relaxed); // minified or generated
-            return store(None);
+            return (rel.clone(), *lang, None, None);
         }
-        if !no_prefilter && !filters[lang.ecosystem()].is_match(&src) {
-            prefiltered.fetch_add(1, Ordering::Relaxed);
-            return store(None);
-        }
-        parsed.fetch_add(1, Ordering::Relaxed);
-        let r = PARSERS.with(|ps| {
-            let mut ps = ps.borrow_mut();
-            let p = ps.entry(*lang).or_insert_with(|| {
-                let mut p = tree_sitter::Parser::new();
-                p.set_language(&lang.grammar()).expect("grammar/runtime version mismatch");
-                p
-            });
-            analyze::analyze(rel, *lang, &src, &cat, p, &project)
-        });
-        emit(&r);
-        collect(rel, *lang, &r);
-        store(if r.calls.is_empty() && r.env.is_empty() && r.unknown.is_empty() { None } else { Some(r) });
-    });
+        let e = CacheEntry { size, mtime, imports: quick_imports(*lang, &src), seedy: seedy(*lang, &src), facts: None };
+        (rel.clone(), *lang, Some(e), Some(src))
+    }).collect();
 
-    // ---------------------------------------------------------- dependency scan
+    // ---------------------------------------------------------------- phase 2: packages
     let t_deps = Instant::now();
-    let mut pkg_cache = std::mem::take(&mut cache.packages);
-    let mut dep_stats = (0usize, 0usize, 0usize); // checked, network, unchecked
-    let unknowns = unknowns.into_inner().unwrap();
-    if !o.no_deps && !unknowns.is_empty() {
-        let env = deps::Env::discover(&root, o.python_site.clone());
-        // modules that exist somewhere in the repo (imported through sys.path tricks) are not dependencies
-        let repo_modules: std::collections::HashSet<String> = ignore::WalkBuilder::new(&root).standard_filters(true).build().flatten()
-            .filter_map(|e| {
-                let n = e.file_name().to_str()?.to_string();
-                if n.ends_with(".py") { Some(n.trim_end_matches(".py").to_string()) }
-                else if e.file_type()?.is_dir() { Some(n) } else { None }
-            }).collect();
-        // locate each package once (npm: per directory, for nested node_modules)
-        let mut located: HashMap<String, Option<deps::Located>> = HashMap::new();
-        let mut by_pkg: HashMap<String, Vec<(String, analyze::UnknownCall)>> = HashMap::new();
-        let mut unchecked: HashMap<String, usize> = HashMap::new();
-        for (rel, lang, u) in &unknowns {
-            let head = match lang.ecosystem() {
-                "pypi" => u.spec.split('.').next().unwrap_or("").to_string(),
-                "npm" => format!("{}|{}", u.spec, Path::new(rel).parent().map(|p| p.display().to_string()).unwrap_or_default()),
-                _ => u.spec.clone(),
+    let env = deps::Env::discover(&root, o.python_site.clone());
+    let fetcher = if o.fetch { deps::cache_root().map(|c| fetch::Fetcher::new(&root, &c)) } else { None };
+    let mut resolver = deps::Resolver::new(env, fetcher);
+    let mut pkg_state: HashMap<PkgKey, (bool, bool)> = HashMap::new(); // (reaches the network, installed)
+    for (rel, lang, e, _) in &entries {
+        let Some(e) = e else { continue };
+        let from = dir_of(rel);
+        for spec in &e.imports {
+            if graph::is_stdlib(*lang, spec) || project.is_own(*lang, spec) {
+                continue;
+            }
+            let key = pkg_key(*lang, spec, &from);
+            if pkg_state.contains_key(&key) {
+                continue;
+            }
+            let st = match resolver.summary(*lang, spec, &from) {
+                Some((_, s)) => (s.network || !s.reexports.is_empty(), true),
+                None => (false, resolver.locate(*lang, spec, &from).is_some()),
             };
-            let memo = format!("{}:{}", lang.ecosystem(), head);
-            let loc = located.entry(memo.clone()).or_insert_with(|| env.locate(&root, *lang, &u.spec, rel));
-            match loc {
-                Some(l) if cat.is_not_egress(l.lang_eco, &l.name) => {}
-                Some(l) => by_pkg.entry(l.key.clone()).or_default().push((rel.clone(), u.clone())),
-                None if lang.is_js() && root.join("node_modules").join(u.spec.split('/').take(if u.spec.starts_with('@') { 2 } else { 1 })
-                    .collect::<Vec<_>>().join("/")).exists() => {} // installed but the project's own workspace package
-                None => {
-                    let name = u.spec.split(['.', '/']).next().unwrap_or(&u.spec).to_string();
-                    if !cat.is_not_egress(lang.ecosystem(), &name) && !repo_modules.contains(&name) {
-                        *unchecked.entry(name).or_default() += 1;
-                    }
-                }
-            }
+            pkg_state.insert(key, st);
         }
-        let locs: HashMap<String, &deps::Located> = located.values().flatten().map(|l| (l.key.clone(), l)).collect();
-        let to_scan: Vec<&&deps::Located> = by_pkg.keys().filter_map(|k| locs.get(k)).filter(|l| !pkg_cache.contains_key(&l.key)).collect();
-        let fresh: Vec<(String, deps::PackageVerdict)> = to_scan.par_iter()
-            .map(|l| (l.key.clone(), deps::classify(l, &cat, &filters[l.lang_eco]))).collect();
-        for (k, v) in fresh {
-            pkg_cache.insert(k.clone(), deps::CachedVerdict { key: k, verdict: v });
-        }
-        let mut calls: HashMap<String, Vec<analyze::CallSite>> = HashMap::new();
-        let mut packages = vec![];
-        for (key, sites) in &by_pkg {
-            let (Some(l), Some(cv)) = (locs.get(key), pkg_cache.get(key)) else { continue };
-            dep_stats.0 += 1;
-            let v = &cv.verdict;
-            packages.push(serde_json::json!({"name": l.name, "ecosystem": l.lang_eco, "network": v.network, "centric": v.centric,
-                "services": v.services, "clients": v.clients, "files": v.files, "calls": sites.len()}));
-            if !v.network {
-                continue;
-            }
-            // a network-centric package: every call counts. Otherwise only calls into the classes and
-            // functions that make network calls themselves (jwt.PyJWKClient yes, numpy.array no).
-            let net_syms: std::collections::HashSet<&str> = v.net_symbols.iter().map(|s| s.as_str()).collect();
-            let sites: Vec<&(String, analyze::UnknownCall)> = sites.iter()
-                .filter(|(_, u)| v.centric || u.inner.split('.').any(|seg| net_syms.contains(seg)))
-                .collect();
-            if sites.is_empty() {
-                continue;
-            }
-            dep_stats.1 += 1;
-            let about = deps::explain(v);
-            for (rel, u) in sites {
-                let mut c = u.site.clone();
-                c.service = l.name.clone();
-                c.category = "SDK not in catalog".into();
-                c.about = about.clone();
-                c.via = "dependency scan".into();
-                calls.entry(rel.clone()).or_default().push(c);
-            }
-        }
-        dep_stats.2 = unchecked.len();
-        let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
-        unchecked.sort_by(|a, b| b.1.cmp(&a.1));
-        let msg = serde_json::json!({"type": "deps", "packages": packages, "calls": calls,
-            "unchecked": unchecked.iter().map(|(n, c)| serde_json::json!({"name": n, "calls": c})).collect::<Vec<_>>()});
-        let mut w = out.lock().unwrap();
-        let _ = writeln!(w, "{msg}");
-        let _ = w.flush();
     }
     let deps_ms = t_deps.elapsed().as_millis() as u64;
 
+    // ---------------------------------------------------------------- phase 3: parse + classify
+    let needs_parse = |rel: &str, lang: Lang, e: &CacheEntry| -> bool {
+        if no_prefilter || e.seedy {
+            return true;
+        }
+        let from = dir_of(rel);
+        e.imports.iter().any(|spec| {
+            if graph::is_stdlib(lang, spec) || project.is_own(lang, spec) {
+                return false;
+            }
+            // network packages, and uninstalled ones (so their calls can be counted as unchecked)
+            pkg_state.get(&pkg_key(lang, spec, &from)).map(|(net, installed)| *net || !*installed).unwrap_or(false)
+        })
+    };
+    let parsed = AtomicUsize::new(0);
+    let prefiltered = AtomicUsize::new(0);
+    let facts: Vec<(String, Lang, CacheEntry)> = entries.into_par_iter().filter_map(|(rel, lang, e, src)| {
+        let mut e = e?;
+        if !needs_parse(&rel, lang, &e) {
+            prefiltered.fetch_add(1, Ordering::Relaxed);
+            return Some((rel, lang, e));
+        }
+        if e.facts.is_none() {
+            let src = match src { Some(s) => s, None => std::fs::read(root.join(&rel)).ok()? };
+            parsed.fetch_add(1, Ordering::Relaxed);
+            e.facts = Some(parse(&rel, lang, &src));
+        }
+        Some((rel, lang, e))
+    }).collect();
+
+    let stdout = std::io::stdout();
+    let mut w = std::io::BufWriter::new(stdout.lock());
+    let mut unchecked: HashMap<String, usize> = HashMap::new();
+    let mut used = HashMap::new();
+    {
+        let mut ctx = Ctx { resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
+        for (_, _, e) in &facts {
+            let Some(f) = &e.facts else { continue };
+            let r: FileResult = classify::classify(f, &mut ctx);
+            if r.calls.is_empty() && r.env.is_empty() {
+                continue;
+            }
+            let mut v = serde_json::to_value(&r).unwrap();
+            v["type"] = "file".into();
+            let _ = writeln!(w, "{v}");
+            let _ = w.flush();
+        }
+    }
+    let mut packages: Vec<serde_json::Value> = used.values().map(|(loc, s, calls)| serde_json::json!({
+        "name": loc.name, "ecosystem": loc.ecosystem, "version": loc.meta.version, "summary": loc.meta.summary,
+        "homepage": loc.meta.homepage, "hosts": s.hosts, "via": s.via, "calls": calls,
+    })).collect();
+    packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()));
+    let n_packages = packages.len();
+    let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
+    unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+    let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
+        .into_iter().filter(|m| root.join(m).is_file()).collect();
+    let deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
+        "unchecked": unchecked.iter().map(|(n, c)| serde_json::json!({"name": n, "calls": c})).collect::<Vec<_>>()});
+    let _ = writeln!(w, "{deps_msg}");
+
     if let Some(p) = &o.cache {
-        let mut files_map = new_cache.into_inner().unwrap();
+        let mut files_map: HashMap<String, CacheEntry> = facts.into_iter().map(|(rel, _, e)| (rel, e)).collect();
         if !o.only.is_empty() {
-            // a partial scan keeps the other files' entries
             for (k, v) in cache.files {
                 files_map.entry(k).or_insert(v);
             }
         }
-        let c = Cache { version: cache.version, files: files_map, packages: pkg_cache };
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(p, serde_json::to_vec(&c).unwrap());
+        let _ = std::fs::write(p, serde_json::to_vec(&Cache { version: CACHE_VERSION.into(), files: files_map }).unwrap());
     }
     let done = serde_json::json!({
         "type": "done", "files": files.len(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
         "cached": cached.into_inner(), "skipped_large": large.into_inner(), "ms": t0.elapsed().as_millis() as u64,
-        "deps_checked": dep_stats.0, "deps_network": dep_stats.1, "deps_unchecked": dep_stats.2, "deps_ms": deps_ms,
+        "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
     });
-    let mut w = out.lock().unwrap();
     let _ = writeln!(w, "{done}");
 }
