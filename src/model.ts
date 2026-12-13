@@ -137,11 +137,12 @@ export class Model {
 			g.sites.sort((a, b) => a.file.localeCompare(b.file) || a.item.line - b.item.line);
 		}
 		// named services first (most used first), then raw hosts, internal services, and unknown destinations last
-		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2
-			: g.category === UNLISTED ? 0.5 : g.known ? 0 : 1;
-		// within a rank: services the code actually calls before ones it only sets up or mentions
+		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2 : g.known ? 0 : 1;
+		// named services (catalog or found by dependency scan) the code actually calls come first, by how
+		// much; then ones it only sets up or mentions; on a tie, catalog services before scanned packages
 		return [...byName.values()].sort((a, b) => rank(a) - rank(b) || Number(b.calls > 0) - Number(a.calls > 0)
-			|| b.calls - a.calls || b.sites.length - a.sites.length || a.name.localeCompare(b.name));
+			|| b.calls - a.calls || Number(a.category === UNLISTED) - Number(b.category === UNLISTED)
+			|| b.sites.length - a.sites.length || a.name.localeCompare(b.name));
 	}
 
 	envVars(): EnvVar[] {
