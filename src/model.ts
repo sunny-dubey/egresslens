@@ -184,6 +184,11 @@ export class Model {
 				const ws = serviceWords(s.name);
 				const hit = ws.filter(matches).length;
 				const score = hit / Math.max(ws.length, 1);
+				// a package found by dependency scan has no curated name: every word of it must match
+				// (DAYTONA_API_KEY -> daytona), or "agent" from agent_framework_openai would claim AGENTIC_*
+				if (s.category === UNLISTED && score < 1) {
+					continue;
+				}
 				if (hit && (!best || score > best.score)) {
 					best = { name: s.name, score };
 				}
