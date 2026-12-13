@@ -87,15 +87,17 @@ jobs:
         env: { OVSX_PAT: "${{ secrets.OVSX_PAT }}" }
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT not set; skipping Open VSX"; exit 0; fi
-          # first release: claim the namespace. Report the real reason if that fails, instead of guessing.
-          if ! out=$(npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT" 2>&1); then
-            if echo "$out" | grep -qi "already exists"; then
-              echo "namespace sunny-dubey already exists"
-            elif echo "$out" | grep -qi "invalid access token"; then
-              echo "::error::OVSX_PAT was rejected by Open VSX. Sign the Publisher Agreement, create a new token, and update the secret."
-              exit 1
-            else
-              echo "$out"; exit 1
-            fi
+          # Open VSX answers "Invalid access token" to create-namespace when the namespace already exists, so look first.
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' https://open-vsx.org/api/sunny-dubey)" = "404" ]; then
+            npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT"
           fi
-          for f in dist/*.vsix; do npx --yes ovsx publish "$f" -p "$OVSX_PAT"; done
+          # the token must be able to publish there; this names the real problem when it can't
+          npx --yes ovsx verify-pat sunny-dubey -p "$OVSX_PAT"
+          for f in dist/*.vsix; do
+            # a rerun skips what an earlier attempt already published
+            if ! out=$(npx --yes ovsx publish "$f" -p "$OVSX_PAT" 2>&1); then
+              if echo "$out" | grep -qi "already published"; then echo "$f: already published"; else echo "$out"; exit 1; fi
+            else
+              echo "$out"
+            fi
+          done
