@@ -272,7 +272,8 @@ impl<'a> X<'a> {
     fn url_in(&self, n: Node) -> Option<String> {
         let t = self.text(n);
         let i = t.find("://")?;
-        let start = t[..i].rfind(|c: char| !c.is_ascii_alphabetic()).map(|j| j + 1).unwrap_or(0);
+        // the scheme starts after the last non-letter, which may be several bytes long ("请访问https://…")
+        let start = t[..i].char_indices().rev().find(|(_, c)| !c.is_ascii_alphabetic()).map(|(j, c)| j + c.len_utf8()).unwrap_or(0);
         host_of(&t[start..])
     }
 

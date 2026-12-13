@@ -10,7 +10,8 @@ const EXE = process.platform === 'win32' ? 'egresslens.exe' : 'egresslens';
 
 /** The core binary: a configured path, the one bundled in the extension, or a local dev build. */
 export function findBinary(context: vscode.ExtensionContext): string | undefined {
-	const configured = vscode.workspace.getConfiguration('egresslens').get<string>('binaryPath');
+	// machine-scoped, and ignored in Restricted Mode: a repository's own settings never choose the program that runs
+	const configured = vscode.workspace.isTrusted ? vscode.workspace.getConfiguration('egresslens').get<string>('binaryPath') : undefined;
 	const candidates = [
 		configured,
 		context.asAbsolutePath(path.join('bin', EXE)),
@@ -28,6 +29,7 @@ export class Scanner {
 		private readonly cacheFile: string,
 		private readonly model: Model,
 		private readonly log: vscode.OutputChannel,
+		private readonly fetchAllowed: () => boolean,
 	) {}
 
 	/** Whole project. Results stream in, so the views fill up while a big repo is still scanning. */
@@ -53,12 +55,12 @@ export class Scanner {
 		if (config.get<boolean>('includeTests')) {
 			args.push('--tests');
 		}
-		const site = config.get<string>('pythonSitePackages');
+		const site = vscode.workspace.isTrusted ? config.get<string>('pythonSitePackages') : undefined;
 		if (site) {
 			args.push('--python-site', site);
 		}
-		// downloading package source to check it is opt-in, and never in a workspace the user hasn't trusted
-		if (config.get<boolean>('fetchPackages') && vscode.workspace.isTrusted) {
+		// downloading package source to check it is opt-in (the user's own consent), and never in an untrusted workspace
+		if (this.fetchAllowed()) {
 			args.push('--fetch');
 		}
 		const started = Date.now();

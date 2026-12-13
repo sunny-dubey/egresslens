@@ -41,8 +41,13 @@
  "main": "./out/extension.js",
  "capabilities": {
   "untrustedWorkspaces": {
-   "supported": true,
-   "description": "EgressLens only reads source files; it never runs the project's code, so it works in Restricted Mode."
+   "supported": "limited",
+   "description": "EgressLens only reads source files and never runs the project's code, so it works in Restricted Mode. There, settings that choose a program to run, a folder to read or downloads to make are ignored.",
+   "restrictedConfigurations": [
+    "egresslens.binaryPath",
+    "egresslens.pythonSitePackages",
+    "egresslens.fetchPackages"
+   ]
   },
   "virtualWorkspaces": {
    "supported": false,
@@ -226,7 +231,8 @@
     "egresslens.binaryPath": {
      "type": "string",
      "default": "",
-     "description": "Path to an egresslens core binary (for development). Empty: use the bundled one."
+     "description": "Path to an egresslens core binary (for development). Empty: use the bundled one. Only read from your own settings, never from a workspace.",
+     "scope": "machine"
     },
     "egresslens.pythonSitePackages": {
      "type": "string",

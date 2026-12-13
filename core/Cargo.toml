@@ -11,7 +11,7 @@ name = "egresslens"
 path = "src/main.rs"
 
 [dependencies]
-# every dependency is MIT or MIT/Apache-2.0 or MIT/Unlicense
+# every dependency has an OSI-approved licence; scripts/notices.js lists them all in ThirdPartyNotices.md
 tree-sitter = "0.25"
 tree-sitter-javascript = "0.25"
 tree-sitter-typescript = "0.23"
@@ -23,8 +23,11 @@ aho-corasick = "1.1"
 regex = "1.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# --fetch only: download package sources from public registries (all MIT / Apache-2.0)
-ureq = { version = "2", default-features = false, features = ["tls"] }
+# --fetch only: download package sources from public registries
+# TLS through rustls with ring, trusting the operating system's certificates: no bundled certificate list
+# (webpki-roots is CDLA-Permissive-2.0, not OSI-approved) and no aws-lc (OpenSSL licence)
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 flate2 = "1"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }

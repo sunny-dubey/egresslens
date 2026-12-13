@@ -54,8 +54,27 @@ export async function installDependencies(root: string, model: Model): Promise<v
 		.then(a => a && vscode.commands.executeCommand('egresslens.scan'));
 }
 
+const FETCH_CONSENT = 'egresslens.fetchConsent';
+
+/**
+ * Whether to download package source for this scan. Only in a trusted workspace, and only with the user's own
+ * consent: given in the prompt below (kept in VS Code's workspace state, outside the repository) or in their own
+ * user settings. A repository that commits "egresslens.fetchPackages": true doesn't count.
+ */
+export function fetchAllowed(context: vscode.ExtensionContext): boolean {
+	if (!vscode.workspace.isTrusted) {
+		return false;
+	}
+	const setting = vscode.workspace.getConfiguration('egresslens').inspect<boolean>('fetchPackages');
+	if (setting?.globalValue === true) {
+		return true;
+	}
+	return vscode.workspace.getConfiguration('egresslens').get<boolean>('fetchPackages') === true
+		&& context.workspaceState.get<boolean>(FETCH_CONSENT) === true;
+}
+
 /** Turn on reading downloaded package source (from npm, PyPI, the Go proxy), for this workspace, and rescan. */
-export async function enableFetch(): Promise<void> {
+export async function enableFetch(context: vscode.ExtensionContext): Promise<void> {
 	if (!vscode.workspace.isTrusted) {
 		vscode.window.showWarningMessage('EgressLens only downloads packages in a trusted workspace.');
 		return;
@@ -67,6 +86,7 @@ export async function enableFetch(): Promise<void> {
 	if (!ok) {
 		return;
 	}
+	await context.workspaceState.update(FETCH_CONSENT, true);
 	await vscode.workspace.getConfiguration('egresslens').update('fetchPackages', true, vscode.ConfigurationTarget.Workspace);
 	await vscode.commands.executeCommand('egresslens.scan');
 }
