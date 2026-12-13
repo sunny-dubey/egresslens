@@ -35,7 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c12";
+const CACHE_VERSION: &str = "c13";
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target", ".next", ".nuxt", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "third_party", ".git", "out", "bower_components", "Pods"];
 
@@ -184,7 +184,7 @@ fn quick_imports(lang: Lang, src: &[u8]) -> Vec<String> {
             }
         }
         Lang::Go => {
-            let re = GO.get_or_init(|| Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([\w.\-~/]+)"[ \t]*$"#).unwrap());
+            let re = GO.get_or_init(|| Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([\w.\-~/]+)"[ \t]*(?://.*)?\r?$"#).unwrap());
             out.extend(re.captures_iter(&text).map(|c| c[1].to_string()));
         }
         _ => {
@@ -415,4 +415,20 @@ fn main() {
         "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
     });
     let _ = writeln!(w, "{done}");
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    /// Windows checkouts have CRLF line endings, and imports often carry a comment: neither may hide an import
+    /// (the prefilter would then skip the file, and a blank-imported database driver would go unfound).
+    #[test]
+    fn go_imports_with_crlf_and_comments() {
+        let src = "package p\r\n\r\nimport (\r\n\t\"database/sql\"\r\n\t_ \"github.com/lib/pq\" // postgres\r\n\tpi \"github.com/stripe/stripe-go/v76/paymentintent\"\r\n)\r\nimport \"github.com/acme/one\" // single\r\n";
+        let got = quick_imports(Lang::Go, src.as_bytes());
+        for want in ["database/sql", "github.com/lib/pq", "github.com/stripe/stripe-go/v76/paymentintent", "github.com/acme/one"] {
+            assert!(got.iter().any(|g| g == want), "missing {want} in {got:?}");
+        }
+    }
 }
