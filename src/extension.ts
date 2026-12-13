@@ -2,6 +2,8 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { enableFetch, installDependencies } from './actions';
+import { Advisor } from './advisor';
+import { brief } from './insight';
 import { Model, ServiceGroup } from './model';
 import { onboardingNotes } from './notes';
 import { Overview } from './overview';
@@ -11,7 +13,7 @@ import { EnvTree, Lenses, ServicesTree } from './views';
 const SCANNED = /\.(py|js|jsx|mjs|cjs|ts|tsx|mts|cts|go)$/;
 
 /** Returned for integration tests; not a public API. */
-export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string }
+export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string; brief: () => string }
 
 export async function activate(context: vscode.ExtensionContext): Promise<TestApi | undefined> {
 	const folder = vscode.workspace.workspaceFolders?.[0];
@@ -43,6 +45,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		status.tooltip = 'What this project talks to over the network: open the EgressLens overview';
 		status.show();
 	});
+	const advisor = new Advisor(context, log);
+	Overview.advisor = advisor;
 	const overview = (service?: string) => Overview.show(model, root, folder.name, service);
 	const setFilter = (q: string) => {
 		model.filter = q;
@@ -98,6 +102,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 			vscode.window.setStatusBarMessage('EgressLens: onboarding notes copied', 3000);
 		}),
 		vscode.commands.registerCommand('egresslens.overview', () => overview()),
+		vscode.commands.registerCommand('egresslens.exportBrief', async () => {
+			const doc = await vscode.workspace.openTextDocument({ content: brief(model, folder.name, advisor.advice()), language: 'markdown' });
+			await vscode.window.showTextDocument(doc, { preview: false });
+		}),
+		vscode.commands.registerCommand('egresslens.askAdvisor', async () => {
+			if (await advisor.ask(model)) {
+				Overview.refresh();
+				overview();
+			}
+		}),
+		vscode.commands.registerCommand('egresslens.configureAdvisor', () => advisor.configure()),
+		vscode.commands.registerCommand('egresslens.forgetAdvice', async () => {
+			await advisor.forget();
+			Overview.refresh();
+		}),
 		// from a CodeLens (a name) or the services view (a tree node)
 		vscode.commands.registerCommand('egresslens.showService', (arg?: string | { group?: ServiceGroup }) => {
 			const name = typeof arg === 'string' ? arg : arg?.group?.name;
@@ -139,7 +158,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 			}
 		});
 	}
-	const api: TestApi = { model, scanner, services, env, notes: () => onboardingNotes(model, folder.name) };
+	const api: TestApi = { model, scanner, services, env, notes: () => onboardingNotes(model, folder.name),
+		brief: () => brief(model, folder.name, advisor.advice()) };
 	return api;
 }
 

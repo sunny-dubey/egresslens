@@ -1,6 +1,8 @@
 // The overview page: everything a newcomer asks first, on one screen, and a page per service.
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { Advisor, fingerprint } from './advisor';
+import { Advice, Overlap, overlaps, stack, usage } from './insight';
 import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, EnvVar, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
 import { CATEGORY_TITLES, VIA_TEXT } from './views';
 
@@ -10,10 +12,14 @@ const COLORS: Record<string, string> = {
 };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!));
+/** a language model's text: escaped, with `code` spans kept */
+const md = (s: string) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 export class Overview {
 	private static current: Overview | undefined;
+	/** set once at activation; the advisor's answers are shown when there are any */
+	static advisor: Advisor | undefined;
 	private service: string | undefined;
 	private pending = false;
 
@@ -56,6 +62,12 @@ export class Overview {
 				vscode.commands.executeCommand('egresslens.fetchPackages');
 			} else if (m.cmd === 'notes') {
 				vscode.commands.executeCommand('egresslens.copyNotes');
+			} else if (m.cmd === 'brief') {
+				vscode.commands.executeCommand('egresslens.exportBrief');
+			} else if (m.cmd === 'advise') {
+				void vscode.commands.executeCommand('egresslens.askAdvisor').then(() => this.render());
+			} else if (m.cmd === 'advisorSetup') {
+				vscode.commands.executeCommand('egresslens.configureAdvisor');
 			} else if (m.cmd === 'scan') {
 				vscode.commands.executeCommand('egresslens.scan');
 			} else if (m.cmd === 'link' && m.name && /^https?:\/\//.test(m.name)) {
@@ -63,6 +75,16 @@ export class Overview {
 			}
 		});
 		this.render();
+	}
+
+	/** re-render if open: after the advisor answers */
+	static refresh(): void {
+		Overview.current?.render();
+	}
+
+	private advice(): { advice?: Advice; stale: boolean } {
+		const advice = Overview.advisor?.advice();
+		return { advice, stale: !!advice && advice.stack !== fingerprint(stack(this.model, 'project')) };
 	}
 
 	private render(): void {
@@ -95,6 +117,8 @@ export class Overview {
 			+ ` ${keys.length ? `${plural(keys.length, 'setting')} must be set to run everything.` : ''}</p>`);
 		out.push('<div class="actions">'
 			+ '<button data-cmd="notes">Copy onboarding notes</button>'
+			+ '<button class="secondary" data-cmd="brief">Export stack brief</button>'
+			+ '<button class="secondary" data-cmd="advise">Ask for alternatives</button>'
 			+ '<button class="secondary" data-cmd="scan">Rescan</button>'
 			+ '</div>');
 		if (m.stats) {
@@ -111,6 +135,14 @@ export class Overview {
 			out.push(this.legend(groups));
 			out.push('</section>');
 		}
+		const ov = overlaps(m);
+		const { advice, stale } = this.advice();
+		if (ov.length || advice) {
+			out.push('<div class="cols">');
+			out.push(`<section><h2>Possible overlaps</h2>${ov.length ? this.overlapList(ov) : '<p class="hint">None found in the code.</p>'}</section>`);
+			out.push(`<section>${advice ? this.adviceBox(advice, stale) : this.advisorHint()}</section>`);
+			out.push('</div>');
+		}
 		out.push('<div class="cols">');
 		out.push('<section><h2>Talks to</h2>');
 		out.push(this.serviceList(groups));
@@ -122,6 +154,27 @@ export class Overview {
 		out.push('</section></div>');
 		out.push(this.legendText());
 		return out.join('');
+	}
+
+	private overlapList(ov: Overlap[]): string {
+		return '<p class="hint">Things that seem to do the same job, and the evidence. Worth a look before adding another.</p><ul class="overlaps">'
+			+ ov.map(o => `<li><span class="chip">${esc(o.kind)}</span> ${o.members.map(n => `<a href="#" data-service="${esc(n)}">${esc(n)}</a>`).join(' + ')}`
+				+ `<div class="sub">${esc(o.reason)}</div></li>`).join('') + '</ul>';
+	}
+
+	private adviceBox(a: Advice, stale: boolean): string {
+		return `<h2>Advisor</h2><div class="advice"><p>${md(a.summary)}</p>`
+			+ (a.notes.length ? `<ul>${a.notes.map(n => `<li>${md(n)}</li>`).join('')}</ul>` : '')
+			+ `<p class="hint">From ${esc(a.model)} on ${esc(a.at.slice(0, 10))}: suggestions from a language model, not from the code. `
+			+ `${stale ? '<strong>The services have changed since.</strong> ' : ''}Alternatives are on each service's page.</p>`
+			+ `<div class="actions"><button class="secondary" data-cmd="advise">Ask again</button><button class="secondary" data-cmd="advisorSetup">Change model</button></div></div>`;
+	}
+
+	private advisorHint(): string {
+		return '<h2>Alternatives</h2><p class="hint">EgressLens can ask a language model for each service\'s role, alternatives and trade-offs, '
+			+ 'using the facts above. You choose the model; with a local one (Ollama), nothing leaves this machine. '
+			+ 'Only names, versions, descriptions and the API calls used are sent: never code, paths or keys.</p>'
+			+ '<div class="actions"><button class="secondary" data-cmd="advise">Ask for alternatives</button></div>';
 	}
 
 	private uncheckedBox(): string {
@@ -185,9 +238,14 @@ export class Overview {
 			return '<p class="hint">Nothing yet.</p>';
 		}
 		const rows = groups.map(x => `<tr><td><a href="#" data-service="${esc(x.name)}"><span class="dot" style="background:${COLORS[x.category] ?? COLORS[RUNTIME]}"></span>${esc(x.name)}</a>`
-			+ `<div class="sub">${esc(x.about)}</div></td>`
+			+ `<div class="sub">${esc(x.about)}</div>${this.usedFor(x)}</td>`
 			+ `<td class="num">${x.calls ? plural(x.calls, 'call') : 'setup'}</td><td class="num">${plural(x.files.length, 'file')}</td></tr>`);
 		return `<table class="list">${rows.join('')}</table>`;
+	}
+
+	private usedFor(g: ServiceGroup): string {
+		const ops = usage(g).operations.slice(0, 3).map(o => o.name);
+		return ops.length ? `<div class="sub ops">${ops.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : '';
 	}
 
 	private keys(env: EnvVar[]): string {
@@ -250,6 +308,20 @@ export class Overview {
 		out.push('<div class="cols"><section>');
 		out.push(`<h2>In this project</h2><p>${g.calls ? plural(g.calls, 'call') : 'No direct calls'}${g.sites.length > g.calls ? `, ${plural(g.sites.length - g.calls, 'client setup')}` : ''}`
 			+ ` in ${plural(g.files.length, 'file')}.</p>`);
+		const u = usage(g);
+		if (u.operations.length) {
+			out.push('<h2>What it\'s used for</h2><table class="list ops">' + u.operations.slice(0, 15).map(o =>
+				`<tr><td><code>${esc(o.name)}</code></td><td class="num">${plural(o.calls, 'call')}</td><td class="num">${plural(o.files, 'file')}</td></tr>`).join('')
+				+ '</table>' + (u.operations.length > 15 ? `<p class="hint">and ${u.operations.length - 15} more.</p>` : ''));
+		}
+		if (u.clients.length) {
+			out.push(`<p class="hint">Created as ${u.clients.map(c => `<code>${esc(c.name)}</code>${c.calls > 1 ? ` ×${c.calls}` : ''}`).join(', ')}.</p>`);
+		}
+		out.push(`<h2>How deep it goes</h2><p><span class="chip reach-${u.reach.replace(' ', '-')}">${esc(u.reach)}</span> ${esc(u.reachText)}</p>`);
+		if (u.areas.length > 1) {
+			out.push(`<p class="hint">Parts of the project: ${u.areas.slice(0, 8).map(a => `${esc(a.name)} (${a.calls})`).join(', ')}.</p>`);
+		}
+		out.push('<h2>Call sites</h2>');
 		const byFile = new Map<string, typeof g.sites>();
 		for (const s of g.sites) {
 			byFile.set(s.file, [...(byFile.get(s.file) ?? []), s]);
@@ -266,6 +338,26 @@ export class Overview {
 			out.push('</ul>');
 		}
 		out.push('</div></section><section>');
+		const mine = overlaps(this.model).filter(o => o.members.includes(g.name));
+		if (mine.length) {
+			out.push(`<h2>Overlaps</h2><ul class="overlaps">${mine.map(o => `<li><span class="chip">${esc(o.kind)}</span> `
+				+ o.members.filter(n => n !== g.name).map(n => `<a href="#" data-service="${esc(n)}">${esc(n)}</a>`).join(', ')
+				+ `<div class="sub">${esc(o.reason)}</div></li>`).join('')}</ul>`);
+		}
+		const { advice, stale } = this.advice();
+		const mineAdvice = advice?.services.find(x => x.name === g.name);
+		if (mineAdvice) {
+			out.push(`<h2>Alternatives</h2><div class="advice"><p><strong>Role here:</strong> ${md(mineAdvice.role)}</p>`);
+			if (mineAdvice.alternatives.length) {
+				out.push('<table class="list">' + mineAdvice.alternatives.map(a => `<tr><td><strong>${esc(a.name)}</strong><div>${md(a.why)}</div>`
+					+ (a.tradeoff ? `<div class="sub">Trade-off: ${md(a.tradeoff)}</div>` : '') + '</td></tr>').join('') + '</table>');
+			} else {
+				out.push('<p class="hint">No alternatives suggested.</p>');
+			}
+			out.push(`<p class="hint">From ${esc(advice!.model)}: a language model's suggestions, not facts from the code.${stale ? ' The services have changed since it was asked.' : ''}</p></div>`);
+		} else if (g.named) {
+			out.push(`<h2>Alternatives</h2>${this.advisorHint().replace('<h2>Alternatives</h2>', '')}`);
+		}
 		const hosts = g.hosts.length ? g.hosts : pkg?.hosts ?? [];
 		if (hosts.length) {
 			out.push(`<h2>Connects to</h2><p>${hosts.map(h => `<code>${esc(h)}</code>`).join(' ')}</p><p class="hint">Addresses found in the package's network code.</p>`);
@@ -337,6 +429,16 @@ dl.legend-text { display: grid; grid-template-columns: max-content 1fr; gap: 4px
 dl.legend-text dt { font-weight: 600; } dl.legend-text dd { margin: 0; color: var(--vscode-descriptionForeground); }
 .sites ul { list-style: none; padding-left: 4px; margin: 0; }
 .sites li { padding: 2px 0; }
+.sub.ops { margin-top: 2px; }
+table.list.ops td:first-child { overflow-wrap: anywhere; } table.list.ops { table-layout: auto; }
+table.list td code { overflow-wrap: anywhere; }
+.advice + h2, ul.overlaps + h2 { margin-top: 26px; } .sub.ops code { font-size: .85em; }
+ul.overlaps { list-style: none; padding: 0; margin: 0; }
+ul.overlaps li { padding: 6px 0; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.2)); }
+.advice { border-left: 3px solid var(--vscode-textLink-foreground); padding: 2px 14px 6px; background: var(--vscode-textBlockQuote-background); }
+.advice ul { padding-left: 18px; margin: 6px 0; }
+.chip.reach-one-place { background: var(--vscode-testing-iconPassed, #388a34); color: #fff; }
+.chip.reach-spread { background: var(--vscode-editorWarning-foreground); color: #000; }
 nav { margin-top: 12px; }
 `;
 

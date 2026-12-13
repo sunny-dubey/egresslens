@@ -2,6 +2,17 @@
 
 ## 0.2.0 (preview)
 
+- **Deciding about the stack**:
+  - **Usage profiles**: the API calls each service is used for, the parts of the project that use it, and how deep it goes (*one place*, *contained*, *spread*).
+  - **Possible overlaps** with evidence: the same destination reached two ways, a package built on another that's also used directly, look-alike SDKs, shared topics.
+  - **Export stack brief**: everything above as Markdown.
+- **Advisor** (optional): asks a language model you choose for each service's role, alternatives and trade-offs. It works with any OpenAI-compatible endpoint; with a local Ollama nothing leaves the machine. Only a code-free summary is sent, and you can see it first. Requests are batched to fit small local models, and cut-off answers are recovered.
+- **Go**:
+  - package descriptions come from package doc comments;
+  - calls through declared result types of the file's own functions and methods are followed;
+  - functional options (`WithX`) aren't counted as network calls.
+- Packages report their direct dependencies and keywords. The project's own modules are no longer listed as "not checked".
+
 - **No more service catalog.** Detection comes from the packages the project uses:
   - EgressLens reads each one's installed source and works out which of its functions and classes reach the language's built-in network functions, following inheritance, attributes and dependencies;
   - calls are judged per function (`jwt.PyJWKClient` counts, `jwt.decode` doesn't);

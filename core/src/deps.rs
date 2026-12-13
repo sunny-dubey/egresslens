@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Bump when seeds or the analysis change, so cached summaries are recomputed.
-const ENGINE: &str = "g23";
+const ENGINE: &str = "g24";
 const MAX_FILES: usize = 6000;
 const MAX_BYTES: u64 = 2_000_000;
 const MAX_DEPTH: usize = 12;
@@ -35,6 +35,96 @@ pub struct Meta {
     /// dependencies only some installs have (Python extras, npm optional/peer-optional): normalised names
     #[serde(default)]
     pub optional: Vec<String>,
+    /// direct dependencies, normalised names
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// keywords and topic classifiers, lowercase
+    #[serde(default)]
+    pub keywords: Vec<String>,
+}
+
+/// Topic classifiers that say nothing about what a package does
+const VAGUE_TOPICS: &[&str] = &["software development", "libraries", "python modules", "utilities", "internet", "other/nonlisted topic",
+    "application frameworks", "build tools"];
+
+fn keywords_of(raw: &str, topics: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for k in raw.split([',', ' ', ';']).map(|k| k.trim().to_ascii_lowercase()).filter(|k| k.len() > 1) {
+        if !out.contains(&k) { out.push(k) }
+    }
+    for t in topics {
+        // "Topic :: Database :: Front-Ends" -> "database", "database front-ends"
+        for seg in t.split("::").map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty() && s != "topic") {
+            if !VAGUE_TOPICS.contains(&seg.as_str()) && !out.contains(&seg) { out.push(seg) }
+        }
+    }
+    out
+}
+
+/// A Go package's description: its package doc comment ("Package sqs provides the API client…"), else the README's first line
+pub fn go_doc(dir: &Path) -> String {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x == "go").unwrap_or(false) && !p.to_string_lossy().ends_with("_test.go")).collect()).unwrap_or_default();
+    files.sort_by_key(|p| if p.file_name().map(|n| n == "doc.go").unwrap_or(false) { 0 } else { 1 });
+    for f in files.iter().take(400) {
+        let Ok(t) = std::fs::read_to_string(f) else { continue };
+        // the comment right above `package x`: a run of // lines or a /* */ block
+        let Some(at) = t.find("\npackage ").map(|i| i + 1).or_else(|| t.starts_with("package ").then_some(0)) else { continue };
+        let before = t[..at].trim_end();
+        let text = if let Some(body) = before.strip_suffix("*/") {
+            body.rfind("/*").map(|i| body[i + 2..].split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default()
+        } else {
+            let mut lines: Vec<&str> = before.lines().rev().map(str::trim).take_while(|l| l.starts_with("//")).collect();
+            lines.reverse();
+            lines.iter().map(|l| l.trim_start_matches('/').trim()).filter(|l| !l.starts_with('+') && !l.starts_with("go:"))
+                .collect::<Vec<_>>().join(" ")
+        };
+        if text.starts_with("Package ") {
+            let first = text.split(". ").next().unwrap_or(&text).trim_end_matches('.');
+            return first.replace("][]", "]").replace(['[', ']'], "").chars().take(160).collect();
+        }
+    }
+    if let Ok(t) = std::fs::read_to_string(dir.join("README.md")) {
+        // the first prose line of the first paragraph after the title, outside code blocks
+        let mut fenced = false;
+        let mut titled = false;
+        let mut found = None;
+        // a descriptive title ("Redis client for Go") is the best summary there is
+        if let Some(title) = t.lines().map(str::trim).find_map(|l| l.strip_prefix("# ")) {
+            if title.split_whitespace().count() >= 3 && !title.contains('[') && !title.contains('<') {
+                return title.trim().chars().take(160).collect();
+            }
+        }
+        for l in t.lines().map(str::trim) {
+            if l.starts_with("```") { fenced = !fenced; continue }
+            if fenced { continue }
+            if l.starts_with('#') { if titled && found.is_none() { continue } titled = true; continue }
+            if titled && l.len() > 20 && l.chars().next().map(|c| c.is_alphabetic()).unwrap_or(false) && !l.contains("](") && !l.contains("<") {
+                found = Some(l);
+                break;
+            }
+        }
+        if let Some(l) = found {
+            return l.split(". ").next().unwrap_or(l).trim_end_matches('.').replace("][]", "]").replace(['[', ']'], "").chars().take(160).collect();
+        }
+    }
+    String::new()
+}
+
+fn go_requires_of(module_dir: &Path) -> Vec<String> {
+    let t = std::fs::read_to_string(module_dir.join("go.mod")).unwrap_or_default();
+    let mut out = vec![];
+    let mut in_block = false;
+    for l in t.lines().map(str::trim) {
+        if l.starts_with("require (") { in_block = true; continue }
+        if in_block && l == ")" { in_block = false; continue }
+        let body = if in_block { Some(l) } else { l.strip_prefix("require ") };
+        if let Some(b) = body {
+            if b.contains("// indirect") { continue }
+            if let Some(m) = b.split_whitespace().next() { out.push(m.to_string()) }
+        }
+    }
+    out
 }
 
 /// pydantic_core, Pydantic-Core and pydantic.core all name one distribution
@@ -88,7 +178,9 @@ pub fn py_meta(dist_info: &Path) -> Meta {
         if l.contains("extra ==") || l.contains("extra==") { optional.push(norm_dist(&name)) } else { required.push(norm_dist(&name)) }
     }
     optional.retain(|o| !required.contains(o));
-    Meta { name: header(&m, "Name:"), version: header(&m, "Version:"), summary: header(&m, "Summary:"), homepage, optional }
+    let topics: Vec<&str> = m.lines().filter_map(|l| l.strip_prefix("Classifier: Topic ::")).collect();
+    let keywords = keywords_of(&header(&m, "Keywords:"), &topics);
+    Meta { name: header(&m, "Name:"), version: header(&m, "Version:"), summary: header(&m, "Summary:"), homepage, optional, requires: required, keywords }
 }
 
 pub fn npm_meta(pkg_json: &Path) -> Meta {
@@ -98,16 +190,24 @@ pub fn npm_meta(pkg_json: &Path) -> Meta {
     if let Some(o) = v["peerDependenciesMeta"].as_object() {
         optional.extend(o.iter().filter(|(_, x)| x["optional"].as_bool() == Some(true)).map(|(k, _)| k.clone()));
     }
-    Meta { name: s("name"), version: s("version"), summary: s("description"), homepage: s("homepage"), optional }
+    let requires: Vec<String> = v["dependencies"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let kw: Vec<String> = v["keywords"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| x.to_ascii_lowercase()).collect()).unwrap_or_default();
+    Meta { name: s("name"), version: s("version"), summary: s("description"), homepage: s("homepage"), optional, requires, keywords: kw }
+}
+
+/// github.com/stripe/stripe-go/v76 -> stripe/stripe-go; google.golang.org/grpc -> grpc
+pub fn go_short(module: &str) -> String {
+    let segs: Vec<&str> = module.split('/').filter(|s| !(s.len() > 1 && s.starts_with('v') && s[1..].chars().all(|c| c.is_ascii_digit()))).collect();
+    if segs.len() > 1 && segs[0].contains('.') { segs[1..].join("/") } else { segs.join("/") }
 }
 
 pub fn go_located(module: &str, dir: &Path, version: &str) -> Located {
     let segs: Vec<&str> = module.split('/').filter(|s| !(s.len() > 1 && s.starts_with('v') && s[1..].chars().all(|c| c.is_ascii_digit()))).collect();
-        // github.com/stripe/stripe-go/v76 -> stripe/stripe-go; google.golang.org/grpc -> grpc
-    let short = if segs.len() > 1 && segs[0].contains('.') { segs[1..].join("/") } else { segs.join("/") };
+    let short = go_short(module);
     let homepage = if module.starts_with("github.com/") { format!("https://{}", segs.iter().take(3).cloned().collect::<Vec<_>>().join("/")) } else { String::new() };
     Located { ecosystem: "go", name: short.clone(), dir: dir.to_path_buf(), own: vec![module.to_string()],
-        stamp: version.to_string(), meta: Meta { name: short, version: version.to_string(), summary: String::new(), homepage, optional: vec![] } }
+        stamp: version.to_string(), meta: Meta { name: short, version: version.to_string(), summary: go_doc(dir), homepage, optional: vec![],
+            requires: go_requires_of(dir), keywords: vec![] } }
 }
 
 impl Env {
@@ -318,6 +418,8 @@ impl Resolver {
             let rel = spec.strip_prefix(module.as_str()).unwrap_or("").trim_start_matches('/');
             if !rel.is_empty() {
                 loc.dir = loc.dir.join(rel);
+                let doc = go_doc(&loc.dir);
+                if !doc.is_empty() { loc.meta.summary = doc }
             }
             loc.own = vec![spec.to_string()];
             if !loc.dir.is_dir() {

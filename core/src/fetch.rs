@@ -163,7 +163,7 @@ impl Fetcher {
             let meta = std::fs::read_dir(&dir).ok().and_then(|rd| rd.flatten().map(|e| e.path())
                 .find(|p| p.extension().map(|x| x == "dist-info").unwrap_or(false))).map(|d| py_meta(&d))
                 .unwrap_or(Meta { name: dist.clone(), version: version.clone(), summary: info["info"]["summary"].as_str().unwrap_or("").into(),
-                    homepage: info["info"]["home_page"].as_str().unwrap_or("").into(), optional: vec![] });
+                    homepage: info["info"]["home_page"].as_str().unwrap_or("").into(), ..Default::default() });
             let pkgdir = if pkgdir.is_dir() { pkgdir } else { pkgdir.with_extension("py") };
             return Some(Located { ecosystem: "pypi", name: if meta.name.is_empty() { dist } else { meta.name.clone() },
                 dir: pkgdir, own: vec![top.to_string()], stamp: format!("fetched:{version}"), meta });

@@ -491,6 +491,15 @@ pub fn query(s: &Summary, path: &str) -> Option<Verdict> {
     if !s.network {
         return Some(Verdict::NotNet);
     }
+    // a functional option (Go's WithContext(ctx), WithTimeout(d)) only builds a value for a later call
+    let b = name.as_bytes();
+    if b.len() > 4 && name.starts_with("With") && b[4].is_ascii_uppercase() {
+        // on a client (github.NewClient(nil).WithAuthToken(t)) it returns a configured client
+        if segs.len() > 1 {
+            return query(s, &segs[..segs.len() - 1].join(".")).map(|v| if v == Verdict::NotNet { v } else { Verdict::Client });
+        }
+        return Some(Verdict::NotNet);
+    }
     let explicit = |n: &str| s.net_funcs.contains(n) || s.net_methods.contains(n);
     // a chain through the result of a call: resp = client.get(u); resp.headers.get(..) is on a response, not
     // the client; s3 = boto3.client("s3"); s3.put_object(..) is on a client

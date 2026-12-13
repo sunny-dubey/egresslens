@@ -1,7 +1,7 @@
 {
  "name": "egresslens",
  "displayName": "EgressLens",
- "description": "See what your code talks to over the network: services, packages, URLs and the keys you need, found by reading the code and its dependencies. For anyone new to a codebase.",
+ "description": "See what your code talks to over the network (services, packages, APIs), what each is used for, where they overlap, and what you need to run it. Python, Go, JS/TS.",
  "icon": "media/icon.png",
  "galleryBanner": {
   "color": "#0B3A82",
@@ -124,6 +124,24 @@
    {
     "command": "egresslens.fetchPackages",
     "title": "EgressLens: Download package source to check it"
+   },
+   {
+    "command": "egresslens.exportBrief",
+    "title": "EgressLens: Export stack brief",
+    "icon": "$(output)"
+   },
+   {
+    "command": "egresslens.askAdvisor",
+    "title": "EgressLens: Ask for alternatives (advisor)",
+    "icon": "$(lightbulb)"
+   },
+   {
+    "command": "egresslens.configureAdvisor",
+    "title": "EgressLens: Choose the advisor's model"
+   },
+   {
+    "command": "egresslens.forgetAdvice",
+    "title": "EgressLens: Forget the advisor's answers"
    }
   ],
   "menus": {
@@ -162,6 +180,11 @@
      "command": "egresslens.toggleSetup",
      "when": "view == egresslens.services",
      "group": "more@2"
+    },
+    {
+     "command": "egresslens.exportBrief",
+     "when": "view == egresslens.services",
+     "group": "2_export@1"
     }
    ],
    "view/item/context": [
@@ -233,6 +256,16 @@
      "type": "boolean",
      "default": true,
      "description": "Open the overview the first time a project is scanned."
+    },
+    "egresslens.advisor.endpoint": {
+     "type": "string",
+     "default": "",
+     "markdownDescription": "OpenAI-compatible endpoint the advisor asks (up to `/v1`), e.g. `http://localhost:11434/v1` for a local Ollama. Empty: the advisor is off. Set it with **EgressLens: Choose the advisor's model**; the API key, if any, is kept in VS Code's secret storage."
+    },
+    "egresslens.advisor.model": {
+     "type": "string",
+     "default": "",
+     "description": "Model name for the advisor."
     }
    }
   }

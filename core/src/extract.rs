@@ -103,6 +103,9 @@ struct X<'a> {
     f: FileFacts,
     /// NAME = "https://host/..." constants in this file: a call passing NAME (or f"{NAME}/x") goes to host
     consts: HashMap<String, String>,
+    /// Go: declared result types of this file's functions and methods ("Downloader.getClient" -> "github.Client"),
+    /// so g.getClient().Repositories.Get resolves like a variable of that type
+    go_ret: HashMap<String, String>,
 }
 
 fn rx(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
@@ -184,6 +187,21 @@ impl<'a> X<'a> {
         for k in (1..=segs.len()).rev() {
             if let Some(b) = self.lookup(&segs[..k].join(".")) {
                 return Some((b.clone(), segs[k..].iter().map(|s| s.to_string()).collect()));
+            }
+        }
+        // Go: the result of one of this file's functions or methods, by its declared type
+        if self.lang == Lang::Go && !self.go_ret.is_empty() {
+            let (key, at) = match self.receiver() {
+                Some((var, ty)) if segs.len() >= 2 && segs[0] == var => (format!("{ty}.{}", segs[1]), 2),
+                _ => (segs[0].to_string(), 1),
+            };
+            if let Some(t) = self.go_ret.get(&key) {
+                let tsegs: Vec<&str> = t.split('.').collect();
+                if let Some(b) = self.lookup(tsegs[0]) {
+                    let mut rest: Vec<String> = tsegs[1..].iter().map(|s| s.to_string()).collect();
+                    rest.extend(segs[at..].iter().map(|s| s.to_string()));
+                    return Some((b.clone(), rest));
+                }
             }
         }
         for (g, spec) in self.lang.globals() {
@@ -407,6 +425,26 @@ impl<'a> X<'a> {
         let kids: Vec<Node> = n.children(&mut cur).collect();
         for c in kids {
             self.visit(c);
+        }
+    }
+
+    /// Go: record each top-level function's declared result when it's another package's type: `*github.Client`,
+    /// `(*s3.Client, error)`
+    fn go_results(&mut self, root: Node) {
+        static TY: OnceLock<Regex> = OnceLock::new();
+        let re = rx(&TY, r"^\*?([A-Za-z_]\w*\.[A-Za-z_]\w*)$");
+        let mut cur = root.walk();
+        let decls: Vec<Node> = root.children(&mut cur).filter(|c| matches!(c.kind(), "function_declaration" | "method_declaration")).collect();
+        for d in decls {
+            let Some(res) = d.child_by_field_name("result") else { continue };
+            let t = self.text(res).trim();
+            // (c *github.Client, err error) -> *github.Client
+            let first = t.trim_start_matches('(').split(',').next().unwrap_or("").trim();
+            let ty = first.split_whitespace().last().unwrap_or("");
+            let Some(c) = re.captures(ty) else { continue };
+            if let Some((name, _)) = self.def_name(d) {
+                self.go_ret.insert(name, c[1].to_string());
+            }
         }
     }
 
@@ -719,8 +757,12 @@ pub fn extract(path: &str, lang: Lang, src: &[u8], parser: &mut Parser) -> FileF
         stack: vec![Scope { name: String::new(), class: false, bindings: HashMap::new(), recv: None }],
         f: FileFacts { path: path.to_string(), lang: lang.name().into(), ..Default::default() },
         consts: HashMap::new(),
+        go_ret: HashMap::new(),
     };
     if let Some(tree) = parser.parse(src, None) {
+        if lang == Lang::Go {
+            x.go_results(tree.root_node());
+        }
         x.visit(tree.root_node());
     }
     let mut f = x.f;

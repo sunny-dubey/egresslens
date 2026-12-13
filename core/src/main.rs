@@ -363,6 +363,8 @@ fn main() {
     let mut packages: Vec<serde_json::Value> = used.values().map(|(loc, s, calls)| serde_json::json!({
         "name": loc.name, "ecosystem": loc.ecosystem, "version": loc.meta.version, "summary": loc.meta.summary,
         "homepage": loc.meta.homepage, "hosts": s.hosts, "via": s.via, "calls": calls,
+        "requires": loc.meta.requires.iter().map(|r| match loc.ecosystem {
+            "pypi" => crate::deps::norm_dist(r), "go" => crate::deps::go_short(r), _ => r.clone() }).collect::<Vec<_>>(), "keywords": loc.meta.keywords,
     })).collect();
     packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()));
     let n_packages = packages.len();

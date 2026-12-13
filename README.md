@@ -1,6 +1,6 @@
 # EgressLens
 
-**See what your code talks to over the network: which services and packages, where, and what you need to run it.**
+**See what your code talks to over the network: which services and packages, what each is used for, where they overlap, and what you need to run it.**
 
 You've just opened a project you don't know. Before changing anything, you want to know what it talks to. Does it take payments? Call an LLM? Store files somewhere? Send email? And which keys will you need to run it locally?
 
@@ -37,6 +37,27 @@ Expand any entry to see its files and exact lines, and click to jump there. You 
 **Inline labels**: above every line that leaves the machine, for example `→ stripe`, `⚙ client for httpx` or `→ api.razorpay.com · HTTP API`.
 
 **Onboarding notes**: one click copies a Markdown summary, ready for a README or a first-week doc.
+
+## Deciding about your stack
+
+Projects today are mostly glue: a language, a database, a few LLM providers and a handful of third-party APIs. EgressLens keeps track of all of them so you can decide what to keep, replace or merge.
+
+- **What each one is used for.** A service's page lists the API calls the code makes, most used first: `AsyncOpenAI.responses.create ×3`, `Customer.create`, `AsyncIOMotorClient.find_one ×6`. It also shows which parts of the project use it.
+- **How deep it goes.** Each service is marked as:
+  - *one place*: everything goes through one file, so it's easy to swap;
+  - *contained*: a local change;
+  - *spread*: replacing it touches many parts of the project, so a wrapper would help.
+- **Possible overlaps**, each with its evidence and no list of services behind it:
+  - *same destination*: the code calls `generativelanguage.googleapis.com` over raw HTTP **and** uses the `google-genai` SDK, which talks to the same host;
+  - *built on*: `motor` is built on `pymongo`, and the project uses both;
+  - *look alike*: `openai` and `anthropic` are SDKs built the same way, for similar APIs;
+  - *same topic*: packages that describe themselves with the same keywords.
+- **Stack brief.** **EgressLens: Export stack brief** writes the whole picture as Markdown: services, versions, usage, reach, overlaps and keys. Paste it into a design doc or a review.
+- **Alternatives (optional advisor).** **Ask for alternatives** sends the stack summary to a language model *you* choose. It returns each service's role here, up to three alternatives with trade-offs, and notes on the stack. It works with any OpenAI-compatible endpoint. With a local [Ollama](https://ollama.com), nothing leaves your machine. What's sent:
+  - **is** names, versions, descriptions, and which API calls are used and how often;
+  - **is never** code, file paths or keys.
+  
+  You can see the exact payload before the first request. The answers are labelled as a model's suggestions, separate from what the code shows.
 
 ## No list of services
 
@@ -78,7 +99,9 @@ The first scan includes summarising the dependencies. Summaries are cached per p
 
 ## Languages
 
-TypeScript, JavaScript, Python and Go.
+Python and Go first, then TypeScript and JavaScript:
+- **Python:** the description, keywords and dependencies come from each package's metadata.
+- **Go:** the description comes from the package doc comment. Calls through your own functions' declared result types are followed (`g.getClient().Repositories.Get`), and functional options (`WithContext`) aren't counted as calls.
 
 ## Settings
 
@@ -89,6 +112,8 @@ TypeScript, JavaScript, Python and Go.
 | `egresslens.pythonSitePackages` | | A Python `site-packages` folder, if the environment isn't `.venv` / `venv` / `env` or `$VIRTUAL_ENV` |
 | `egresslens.fetchPackages` | `false` | Download the source of packages that aren't installed, to check them |
 | `egresslens.openOverview` | `true` | Open the overview the first time a project is scanned |
+| `egresslens.advisor.endpoint` | | OpenAI-compatible endpoint for the advisor (e.g. `http://localhost:11434/v1`); empty means off. Set it with **EgressLens: Choose the advisor's model** |
+| `egresslens.advisor.model` | | The advisor's model |
 
 ## Open source
 

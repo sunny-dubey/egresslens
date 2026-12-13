@@ -13,6 +13,8 @@ core/                    Rust scanner
   src/main.rs            walk, prefilter, parallel parse, project cache, output
   tests/fixtures/        a small project with fake installed packages and known answers
 src/                     VS Code extension (TypeScript): views, overview page, inline labels, notes
+  src/insight.ts         usage profiles, overlaps, the stack brief: facts for decisions, from the scan only
+  src/advisor.ts         the optional advisor: payload (no code, paths or keys), batching, parsing
 test/                    runs the extension inside VS Code against the fixtures
 ```
 

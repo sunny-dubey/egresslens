@@ -67,6 +67,10 @@ export interface PackageInfo {
 	/** what it uses to reach the network: built-in modules or other packages */
 	via: string[];
 	calls: number;
+	/** direct dependencies, normalised names */
+	requires?: string[];
+	/** keywords and topic classifiers from its metadata */
+	keywords?: string[];
 }
 
 export interface DepsMessage {

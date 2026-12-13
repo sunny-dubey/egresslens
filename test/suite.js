@@ -1,3 +1,4 @@
+const path = require('path');
 // Runs inside VS Code: checks what a newcomer would see from EgressLens for the fixture project. Every package
 // the fixture uses is a small fake installed next to it, so these answers come from reading package source.
 const assert = require('assert');
@@ -93,5 +94,24 @@ exports.run = async function () {
 	assert.match(md, /\| \*\*stripe\*\* \(package\) \|/);
 	assert.match(md, /## Addresses from configuration/);
 	assert.match(md, /## Needed to run locally/);
+
+	// 8. decisions: usage profile, overlaps, the brief, the advisor's payload and parser
+	const brief = api.brief();
+	console.log(brief.split('## Possible overlaps')[1]?.split('## Each')[0]?.trim());
+	assert.match(brief, /\*\*openai \+ api\.openai\.com\*\* \(same destination\)/);
+	assert.doesNotMatch(brief, /openai \+ httpx/, 'a package the code uses to call URLs is a transport, not an overlap');
+	assert.match(brief, /\| \*\*stripe\*\*[^|]*\| package \|[^|]*\| PaymentIntent\.create/);
+	assert.match(brief, /### aws\/aws-sdk-go-v2\/service\/sqs\n\nPackage sqs provides the API client for Amazon SQS/);
+	assert.match(brief, /Used for: Client\.SendMessage ×2/, 'a call through a method\'s declared result type counts');
+	await vscode.commands.executeCommand('egresslens.exportBrief');
+	const advisor = require(path.join(ext.extensionPath, 'out', 'advisor.js'));
+	const sent = JSON.stringify(advisor.payload(api.model));
+	assert.ok(!/\.py|\.ts|\.go|STRIPE_API_KEY|py\//.test(sent), 'no paths or keys leave the machine: ' + sent.slice(0, 200));
+	const batches = advisor.requests(advisor.payload(api.model));
+	assert.ok(batches.length >= 2 && batches.slice(1).every(b => b.user.services.length <= 4));
+	const cut = advisor.parseAdvice('{"summary":"s","services":[{"name":"stripe","role":"payments","alternatives":[{"name":"[Adyen]","why":"w"},{"name":"[]"}]},{"name":"x","ro');
+	assert.deepStrictEqual(cut.services.map(x => x.name), ['stripe']);
+	assert.deepStrictEqual(cut.services[0].alternatives.map(x => x.name), ['Adyen']);
+
 	console.log('ALL EGRESSLENS INTEGRATION CHECKS PASSED');
 };
