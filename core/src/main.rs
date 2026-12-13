@@ -366,7 +366,8 @@ fn main() {
         "requires": loc.meta.requires.iter().map(|r| match loc.ecosystem {
             "pypi" => crate::deps::norm_dist(r), "go" => crate::deps::go_short(r), _ => r.clone() }).collect::<Vec<_>>(), "keywords": loc.meta.keywords,
     })).collect();
-    packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()));
+    // same input, same output: ties broken by name, never by hash order
+    packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
     let n_packages = packages.len();
     let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
     unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

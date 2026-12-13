@@ -211,7 +211,7 @@ export function overlaps(model: Model): Overlap[] {
 	return out;
 }
 
-/** Everything needed to discuss the stack, as data: used by the brief and by the advisor. */
+/** Everything needed to discuss the stack, as data. */
 export interface Stack {
 	project: string;
 	services: {
@@ -244,7 +244,7 @@ function mdEscape(s: string): string {
 }
 
 /** A Markdown brief of the stack for a design doc, a review, or a conversation about alternatives. */
-export function brief(model: Model, project: string, advice?: Advice): string {
+export function brief(model: Model, project: string): string {
 	const s = stack(model, project);
 	const named = s.services.filter(x => x.kind === PACKAGE || x.kind === HTTP || x.kind === INTERNAL);
 	const rest = s.services.filter(x => !named.includes(x));
@@ -279,36 +279,10 @@ export function brief(model: Model, project: string, advice?: Advice): string {
 		if (x.keys.length) {
 			lines.push(`- Keys: ${x.keys.join(', ')}`);
 		}
-		const a = advice?.services.find(v => v.name === x.name);
-		if (a) {
-			lines.push(`- Role (advisor): ${a.role}`);
-			for (const alt of a.alternatives) {
-				lines.push(`  - Alternative (advisor): **${alt.name}**: ${alt.why}${alt.tradeoff ? ` Trade-off: ${alt.tradeoff}` : ''}`);
-			}
-		}
 		lines.push('');
 	}
 	if (s.unchecked.length) {
 		lines.push('## Not checked', '', `Imported but not installed, so not checked: ${s.unchecked.join(', ')}.`, '');
 	}
-	if (advice) {
-		lines.push(`## Advisor notes (${advice.model}, ${advice.at.slice(0, 10)})`, '', advice.summary, '');
-		for (const n of advice.notes) {
-			lines.push(`- ${n}`);
-		}
-		lines.push('', '_Suggestions from a language model, not from the code. Check them before acting._', '');
-	}
 	return lines.join('\n');
-}
-
-/** What the advisor said about the stack. */
-export interface Advice {
-	model: string;
-	endpoint: string;
-	at: string;
-	/** fingerprint of the stack it was asked about, to tell when it's out of date */
-	stack: string;
-	summary: string;
-	services: { name: string; role: string; alternatives: { name: string; why: string; tradeoff?: string }[] }[];
-	notes: string[];
 }

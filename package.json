@@ -7,7 +7,7 @@
   "color": "#0B3A82",
   "theme": "dark"
  },
- "version": "0.2.0",
+ "version": "0.2.1",
  "publisher": "sunny-dubey",
  "license": "MIT",
  "repository": {
@@ -129,19 +129,6 @@
     "command": "egresslens.exportBrief",
     "title": "EgressLens: Export stack brief",
     "icon": "$(output)"
-   },
-   {
-    "command": "egresslens.askAdvisor",
-    "title": "EgressLens: Ask for alternatives (advisor)",
-    "icon": "$(lightbulb)"
-   },
-   {
-    "command": "egresslens.configureAdvisor",
-    "title": "EgressLens: Choose the advisor's model"
-   },
-   {
-    "command": "egresslens.forgetAdvice",
-    "title": "EgressLens: Forget the advisor's answers"
    }
   ],
   "menus": {
@@ -256,16 +243,6 @@
      "type": "boolean",
      "default": true,
      "description": "Open the overview the first time a project is scanned."
-    },
-    "egresslens.advisor.endpoint": {
-     "type": "string",
-     "default": "",
-     "markdownDescription": "OpenAI-compatible endpoint the advisor asks (up to `/v1`), e.g. `http://localhost:11434/v1` for a local Ollama. Empty: the advisor is off. Set it with **EgressLens: Choose the advisor's model**; the API key, if any, is kept in VS Code's secret storage."
-    },
-    "egresslens.advisor.model": {
-     "type": "string",
-     "default": "",
-     "description": "Model name for the advisor."
     }
    }
   }

@@ -52,12 +52,7 @@ Projects today are mostly glue: a language, a database, a few LLM providers and 
   - *built on*: `motor` is built on `pymongo`, and the project uses both;
   - *look alike*: `openai` and `anthropic` are SDKs built the same way, for similar APIs;
   - *same topic*: packages that describe themselves with the same keywords.
-- **Stack brief.** **EgressLens: Export stack brief** writes the whole picture as Markdown: services, versions, usage, reach, overlaps and keys. Paste it into a design doc or a review.
-- **Alternatives (optional advisor).** **Ask for alternatives** sends the stack summary to a language model *you* choose. It returns each service's role here, up to three alternatives with trade-offs, and notes on the stack. It works with any OpenAI-compatible endpoint. With a local [Ollama](https://ollama.com), nothing leaves your machine. What's sent:
-  - **is** names, versions, descriptions, and which API calls are used and how often;
-  - **is never** code, file paths or keys.
-  
-  You can see the exact payload before the first request. The answers are labelled as a model's suggestions, separate from what the code shows.
+- **Stack brief.** **EgressLens: Export stack brief** writes the whole picture as Markdown: services, versions, usage, reach, overlaps and keys. Paste it into a design doc or a review, or bring it to the discussion about alternatives.
 
 ## No list of services
 
@@ -82,6 +77,8 @@ So it works for any repository, including the SDK nobody has heard of and your c
 - **Download source to check**: EgressLens downloads the package source from npm, PyPI or the Go module proxy, using versions from your lockfiles where it can. It only reads the files: nothing is installed or run. This is opt-in (`egresslens.fetchPackages`) and only works in trusted workspaces.
 
 ## How far to trust it
+
+- **Deterministic.** EgressLens is plain static analysis: no language models, no heuristics that change from run to run. The same code and the same installed packages always give the same answer, and every finding can be traced to the line and the rule that produced it. A test checks this: repeated cold scans give byte-identical output.
 
 - It reads code and never runs it. Nothing about your project is sent anywhere. (The optional download only requests package names and versions from the public registries.)
 - Every finding says **how it was recognised**: from the package, from the URL in the call, from a request object, or *probably*, from the only URL in the same function. Hover a finding, or open its page.
@@ -112,8 +109,6 @@ Python and Go first, then TypeScript and JavaScript:
 | `egresslens.pythonSitePackages` | | A Python `site-packages` folder, if the environment isn't `.venv` / `venv` / `env` or `$VIRTUAL_ENV` |
 | `egresslens.fetchPackages` | `false` | Download the source of packages that aren't installed, to check them |
 | `egresslens.openOverview` | `true` | Open the overview the first time a project is scanned |
-| `egresslens.advisor.endpoint` | | OpenAI-compatible endpoint for the advisor (e.g. `http://localhost:11434/v1`); empty means off. Set it with **EgressLens: Choose the advisor's model** |
-| `egresslens.advisor.model` | | The advisor's model |
 
 ## Open source
 
