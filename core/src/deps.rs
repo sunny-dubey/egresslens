@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Bump when seeds or the analysis change, so cached summaries are recomputed.
-const ENGINE: &str = "g25";
+const ENGINE: &str = "g26";
 const MAX_FILES: usize = 6000;
 const MAX_BYTES: u64 = 2_000_000;
 const MAX_DEPTH: usize = 12;
@@ -150,6 +150,9 @@ pub struct Env {
     root: PathBuf,
     py_site: Vec<PathBuf>,
     py_dists: HashMap<String, PathBuf>, // top-level import name -> *.dist-info
+    /// dotted module prefix ("google", "google.genai") -> every distribution with files under it, from RECORD.
+    /// A prefix one distribution owns alone is a package; one shared by several is a namespace (google, azure).
+    py_owner: HashMap<String, Vec<PathBuf>>,
     go_cache: Option<PathBuf>,
     go_requires: HashMap<String, String>, // module -> version
 }
@@ -212,6 +215,21 @@ pub fn go_located(module: &str, dir: &Path, version: &str) -> Located {
 }
 
 impl Env {
+    /// The installed package an import belongs to: the shortest module prefix exactly one distribution owns.
+    /// `google.genai.types` -> ("google.genai", google_genai…dist-info); `httpx._client` -> ("httpx", …).
+    pub fn py_unit(&self, spec: &str) -> Option<(String, PathBuf)> {
+        let segs: Vec<&str> = spec.split('.').collect();
+        for k in 1..=segs.len().min(3) {
+            let pre = segs[..k].join(".");
+            match self.py_owner.get(&pre) {
+                Some(v) if v.len() == 1 => return Some((pre, v[0].clone())),
+                Some(_) => continue, // a namespace several distributions share
+                None => return None,
+            }
+        }
+        None
+    }
+
     pub fn discover(root: &Path, extra_python: Option<PathBuf>) -> Env {
         let mut venvs: Vec<PathBuf> = [".venv", "venv", "env", ".env"].iter().map(|d| root.join(d)).collect();
         if let Ok(v) = std::env::var("VIRTUAL_ENV") {
@@ -236,18 +254,37 @@ impl Env {
                 }
             }
         }
+        // one folder reached two ways (.venv and $VIRTUAL_ENV, lib64 -> lib) is one folder
+        let mut seen_site = HashSet::new();
+        py_site.retain(|p| seen_site.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
         let mut py_dists = HashMap::new();
+        let mut py_owner: HashMap<String, Vec<PathBuf>> = HashMap::new();
         for site in &py_site {
             let Ok(rd) = std::fs::read_dir(site) else { continue };
-            for e in rd.flatten() {
-                let p = e.path();
-                if !p.extension().map(|x| x == "dist-info" || x == "egg-info").unwrap_or(false) {
-                    continue;
+            // in name order: which distribution wins must never depend on directory listing order
+            let mut dists: Vec<PathBuf> = rd.flatten().map(|e| e.path())
+                .filter(|p| p.extension().map(|x| x == "dist-info" || x == "egg-info").unwrap_or(false)).collect();
+            dists.sort();
+            for p in dists {
+                let record = std::fs::read_to_string(p.join("RECORD")).unwrap_or_default();
+                let mut prefixes: HashSet<String> = HashSet::new();
+                for path in record.lines().filter_map(|l| l.split(',').next()) {
+                    if !path.ends_with(".py") || path.starts_with("..") || path.contains(".dist-info/") {
+                        continue;
+                    }
+                    let mods: Vec<&str> = path.trim_end_matches(".py").split('/').collect();
+                    for k in 1..=mods.len().min(3) {
+                        prefixes.insert(mods[..k].join("."));
+                    }
+                }
+                for pre in &prefixes {
+                    let owners = py_owner.entry(pre.clone()).or_default();
+                    if !owners.contains(&p) {
+                        owners.push(p.clone());
+                    }
                 }
                 let tops: Vec<String> = std::fs::read_to_string(p.join("top_level.txt")).map(|t| t.lines().map(|s| s.trim().to_string()).collect())
-                    .unwrap_or_else(|_| std::fs::read_to_string(p.join("RECORD")).unwrap_or_default().lines()
-                        .filter_map(|l| l.split('/').next()).filter(|s| !s.contains(".dist-info") && !s.contains(',') && !s.is_empty())
-                        .map(|s| s.trim_end_matches(".py").to_string()).collect::<HashSet<_>>().into_iter().collect());
+                    .unwrap_or_else(|_| { let mut v: Vec<String> = prefixes.iter().filter(|x| !x.contains('.')).cloned().collect(); v.sort(); v });
                 for t in tops {
                     py_dists.entry(t).or_insert_with(|| p.clone());
                 }
@@ -274,7 +311,7 @@ impl Env {
                 }
             }
         }
-        Env { root: root.to_path_buf(), py_site, py_dists, go_cache, go_requires }
+        Env { root: root.to_path_buf(), py_site, py_dists, py_owner, go_cache, go_requires }
     }
 
     /// Where is this import's package installed? `from`: the importing file's directory (npm resolution).
@@ -282,15 +319,17 @@ impl Env {
         let pkg = graph::package_of(lang, spec);
         match lang.ecosystem() {
             "pypi" => {
+                let unit = self.py_unit(spec);
+                let pkg = unit.as_ref().map(|(u, _)| u.clone()).unwrap_or(pkg);
                 let segs: Vec<&str> = pkg.split('.').collect();
                 for site in &self.py_site {
                     let dir = segs.iter().fold(site.clone(), |d, s| d.join(s));
                     let dir = if dir.is_dir() { dir } else if dir.with_extension("py").is_file() { dir.with_extension("py") } else { continue };
-                    let dist = self.py_dists.get(segs[0]);
+                    let dist = unit.as_ref().map(|(_, d)| d).or_else(|| self.py_dists.get(segs[0]));
                     let meta = dist.map(|d| py_meta(d)).unwrap_or_else(|| Meta { name: pkg.clone(), ..Default::default() });
                     let stamp = format!("{}:{}", meta.version, dist.map(|d| mtime(d)).unwrap_or_else(|| mtime(&dir)));
-                    let name = if meta.name.is_empty() || segs.len() > 1 { pkg.clone() } else { meta.name.clone() };
-                    return Some(Located { ecosystem: "pypi", name, dir, own: vec![segs[0].to_string()], stamp, meta });
+                    let name = if meta.name.is_empty() { pkg.clone() } else { meta.name.clone() };
+                    return Some(Located { ecosystem: "pypi", name, dir, own: vec![pkg.clone()], stamp, meta });
                 }
                 None
             }
@@ -382,7 +421,8 @@ impl Resolver {
     }
 
     pub fn locate(&mut self, lang: Lang, spec: &str, from: &Path) -> Option<Located> {
-        let pkg = graph::package_of(lang, spec);
+        let pkg = if lang.ecosystem() == "pypi" { self.env.py_unit(spec).map(|(u, _)| u) } else { None }
+            .unwrap_or_else(|| graph::package_of(lang, spec));
         let key_dir = if lang.ecosystem() == "npm" { from.to_path_buf() } else { PathBuf::new() };
         let k = (format!("{}:{}", lang.ecosystem(), pkg), key_dir);
         if let Some(v) = self.located.get(&k) {
@@ -499,7 +539,25 @@ impl Resolver {
         self.verdict_depth(lang, spec, path, from, 0)
     }
 
+    /// `from google import genai; genai.Client()`: the import is the shared `google` namespace, so the
+    /// package is named by the path: ("google.genai", "Client"). Unchanged when the import is already a package.
+    pub fn split_namespace(&self, lang: Lang, spec: &str, path: &str) -> (String, String) {
+        if lang.ecosystem() != "pypi" || path.is_empty() || self.env.py_unit(spec).is_some() {
+            return (spec.to_string(), path.to_string());
+        }
+        let segs: Vec<&str> = path.split('.').collect();
+        for k in 1..=segs.len().min(2) {
+            let cand = format!("{spec}.{}", segs[..k].join("."));
+            if self.env.py_unit(&cand).is_some() {
+                return (cand, segs[k..].join("."));
+            }
+        }
+        (spec.to_string(), path.to_string())
+    }
+
     fn verdict_depth(&mut self, lang: Lang, spec: &str, path: &str, from: &Path, hops: usize) -> Verdict {
+        let (spec, path) = self.split_namespace(lang, spec, path);
+        let (spec, path) = (spec.as_str(), path.as_str());
         match self.summary(lang, spec, from) {
             Some((loc, s)) => match graph::query(&s, path) {
                 Some(v) => v,

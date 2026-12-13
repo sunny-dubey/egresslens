@@ -149,7 +149,15 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
             line: c.line, col: c.col, end_line: c.end_line, end_col: c.end_col, function: c.func.clone(), symbol: symbol.clone(),
             package, service, category: category.into(), about, homepage: String::new(), hosts: vec![], via: via.into(), kind: kind.into(),
         };
-        match graph::target(lang, c, &fields, &is_own) {
+        let target = match graph::target(lang, c, &fields, &is_own) {
+            // `from google import genai`: the package is google.genai, not the shared google namespace
+            Target::External(spec, path) => {
+                let (spec, path) = ctx.resolver.split_namespace(lang, &spec, &path);
+                Target::External(spec, path)
+            }
+            t => t,
+        };
+        match target {
             Target::Seed if c.spec.as_deref() == Some("database/sql") => {
                 // named after the driver the project registers; database/sql itself is only the interface
                 let Some((service, about, homepage)) = database(ctx) else { continue };
