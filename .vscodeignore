@@ -11,3 +11,4 @@ eslint.config.mjs
 tsconfig.json
 .gitignore
 .github/**
+media/icon.svg

@@ -2,6 +2,11 @@
  "name": "egresslens",
  "displayName": "EgressLens",
  "description": "See every network call your code makes: which external services, where, and what you need to run it. For anyone new to a codebase.",
+ "icon": "media/icon.png",
+ "galleryBanner": {
+  "color": "#0B3A82",
+  "theme": "dark"
+ },
  "version": "0.1.0",
  "publisher": "egresslens",
  "license": "MIT",

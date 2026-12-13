@@ -3,6 +3,7 @@ name = "egresslens-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/sunny-dubey/egresslens"
 description = "Finds every outbound network call in a codebase, grouped by the external service it reaches."
 
 [[bin]]
