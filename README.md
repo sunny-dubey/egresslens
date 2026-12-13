@@ -2,15 +2,35 @@
 
 **See what your code talks to over the network: which services and packages, what each is used for, where they overlap, and what you need to run it.**
 
-You've just opened a project you don't know. Before changing anything, you want to know what it talks to. Does it take payments? Call an LLM? Store files somewhere? Send email? And which keys will you need to run it locally?
+You've just opened a project you don't know, or you work on one every day that keeps gaining services. Does it take payments? Call an LLM, or three? Store files somewhere? Send email? Which keys do you need to run it locally, and which of those services do the same job?
 
-EgressLens answers that the moment you open the project, from the code itself.
+EgressLens answers that the moment you open the project, from the code itself, and keeps the answer current as you edit.
+
+## Install
+
+From a release (VS Code 1.100 or later). Pick the file for your platform from the [latest release](https://github.com/sunny-dubey/egresslens/releases/latest): `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64` or `win32-arm64`.
+
+```bash
+gh release download -R sunny-dubey/egresslens --pattern 'egresslens-darwin-arm64.vsix' --clobber
+code --install-extension egresslens-darwin-arm64.vsix --force
+```
+
+From source (needs Node 20+ and a Rust toolchain):
+
+```bash
+git clone https://github.com/sunny-dubey/egresslens && cd egresslens
+npm ci && npm run build:core
+npx @vscode/vsce package -o egresslens.vsix
+code --install-extension egresslens.vsix --force
+```
+
+Then reload the window (**Developer: Reload Window**) and open a project. The overview opens on the first scan; afterwards, click **EgressLens** in the status bar.
 
 ## What you get
 
 **Overview page**: opens the first time you scan a project, or any time from the status bar.
 - **Summary**: what the project talks to.
-- **Map**: your project in the middle, everything it talks to around it.
+- **Map**: the parts of your code on the left, everything they talk to on the right, with lines weighted by calls. Things that belong together sit in one box, and every box says why: addresses on the same site (`googleapis.com`), packages built on each other (`motor` on `pymongo`), look-alike SDKs (`openai` and `anthropic`), packages that share a topic. Scroll to zoom, click a box to zoom onto it, click anything to see what it's connected to, double-click a service for its page. The layout is computed, not random, so the same project always draws the same map.
 - **Keys you need**, with the line where each one is read.
 - **Where to start reading**: the files that touch the most services.
 - **Service pages**: one per service or package, with its description and homepage, the hosts it connects to, how it reaches the network, its settings, and every call site.
@@ -30,8 +50,8 @@ This project talks to 14 named destinations, plus 1 whose address comes from con
 Expand any entry to see its files and exact lines, and click to jump there. You can also filter the list, or group it by kind.
 
 **Needed to run locally**: the environment variables the code reads.
-- Grouped under what they configure (`STRIPE_SECRET_KEY` → stripe).
-- Split into variables with and without a default.
+- Sorted by what they are: **secrets** (`STRIPE_SECRET_KEY`), **addresses** (`MONGODB_URI`, `LEDGER_API_BASE`), **switches and tuning** (`LOG_LEVEL`, `FEATURE_X_ENABLED`, `MAX_RETRIES`) and other settings. Only secrets and addresses without a default count as *must be set*; switches are optional and folded away.
+- Grouped under the service they configure, when the variable's first word names it (`STRIPE_SECRET_KEY` → stripe, `MONGODB_URI` → motor).
 - Flagged when they're missing from `.env.example`.
 
 **Inline labels**: above every line that leaves the machine, for example `→ stripe`, `⚙ client for httpx` or `→ api.razorpay.com · HTTP API`.
@@ -71,6 +91,8 @@ EgressLens has no catalog of known services. It reads the packages your project 
    - otherwise the package itself, with the description from its metadata and the hosts its code connects to.
    
    An address nobody can name before the code runs is grouped by where it's decided: *address decided at runtime in WebhookDeliveryWorker*.
+
+   A package the code uses only as a way to call URLs (`httpx`, `requests`, `fetch`) is a route, not a destination: its calls are listed under the address they reach.
 
 So it works for any repository, including the SDK nobody has heard of and your company's internal client.
 
@@ -120,4 +142,7 @@ MIT licensed, built only on open-source components:
 - tree-sitter and its official grammars;
 - ripgrep's `ignore` crate;
 - rayon, regex and serde;
-- ureq, flate2, tar and zip for the optional downloads.
+- ureq, flate2, tar and zip for the optional downloads;
+- [Cytoscape.js](https://js.cytoscape.org) (MIT) to draw the map, bundled with the extension: the overview loads nothing from the network.
+
+Licences of bundled software are in [ThirdPartyNotices.md](ThirdPartyNotices.md).
