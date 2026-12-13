@@ -43,3 +43,9 @@ def settle(amount):
     acmepay.AcmePay(os.environ["ACMEPAY_KEY"]).charge(amount)   # unknown SDK, network-centric
     total = mathy.add(amount, 1)                                  # in-process: not a network call
     return mathy.fetch_table("rates"), total                     # the one function that downloads
+
+
+async def embed(text):
+    # the same API as summarize(), reached a second way: an overlap worth a look
+    async with httpx.AsyncClient() as h:
+        return await h.post("https://api.openai.com/v1/embeddings", json={"input": text})

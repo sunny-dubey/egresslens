@@ -1,5 +1,23 @@
-// What the core found, organised the way a newcomer asks about it: by external service.
+// What the core found, organised the way a newcomer asks about it: by what the code talks to.
 import * as vscode from 'vscode';
+
+/** How a destination is named. The core names each call by the most specific thing the code shows. */
+export const PACKAGE = 'package';
+export const HTTP = 'HTTP API';
+export const INTERNAL = 'internal service';
+export const CONFIG = 'address from config';
+export const RUNTIME = 'address decided at runtime';
+
+/** Order the categories are shown in: named destinations first, unnamed ones last. */
+export const CATEGORY_ORDER = [PACKAGE, HTTP, INTERNAL, CONFIG, RUNTIME];
+
+export const CATEGORY_TEXT: Record<string, string> = {
+	[PACKAGE]: 'A library that talks to the network. EgressLens read its source to know.',
+	[HTTP]: 'A web address written in the code.',
+	[INTERNAL]: 'A host inside your own network (Kubernetes service, .internal, .local).',
+	[CONFIG]: 'The address comes from configuration: an environment variable or a setting.',
+	[RUNTIME]: 'A built-in network call whose address is only known when the code runs.',
+};
 
 export interface CallSite {
 	line: number;
@@ -8,14 +26,19 @@ export interface CallSite {
 	end_col: number;
 	function: string;
 	symbol: string;
+	/** the package (or built-in module) the call goes through */
 	package: string;
+	/** a package name, a host, a configuration name, or RUNTIME */
 	service: string;
 	category: string;
 	about: string;
-	/** how the service was recognised: package, client argument, URL argument, request object, URL in function, URL literal, unknown destination */
+	homepage?: string;
+	/** hosts the package's own code connects to (api.stripe.com) */
+	hosts?: string[];
+	/** how it was recognised: package, URL argument, request object, URL in function, configuration, built-in network call */
 	via: string;
-	/** call: talks to the service; client setup: creates the client; reference: a URL to the service, used elsewhere */
-	kind: 'call' | 'client setup' | 'reference';
+	/** call: talks to it; client setup: creates the client */
+	kind: 'call' | 'client setup';
 }
 
 export interface EnvRead {
@@ -34,15 +57,31 @@ export interface FileResult {
 	env: EnvRead[];
 }
 
-export const UNKNOWN = 'HTTP / network (destination not in code)';
-export const UNLISTED = 'SDK not in catalog';
+export interface PackageInfo {
+	name: string;
+	ecosystem: string;
+	version: string;
+	summary: string;
+	homepage: string;
+	hosts: string[];
+	/** what it uses to reach the network: built-in modules or other packages */
+	via: string[];
+	calls: number;
+	/** direct dependencies, normalised names */
+	requires?: string[];
+	/** keywords and topic classifiers from its metadata */
+	keywords?: string[];
+}
 
 export interface DepsMessage {
-	packages: { name: string; ecosystem: string; network: boolean; centric: boolean; services: string[]; clients: string[]; calls: number }[];
-	calls: Record<string, CallSite[]>;
+	packages: PackageInfo[];
+	/** packages downloaded to check them (only with fetching turned on) */
+	fetched: string[];
+	/** dependency files at the project root: package.json, requirements.txt, go.mod… */
+	manifests: string[];
+	/** imported third-party packages whose source wasn't available, so they couldn't be checked */
 	unchecked: { name: string; calls: number }[];
 }
-const GENERIC_CATEGORIES = new Set(['HTTP API', 'internal service', 'network client']);
 
 export interface Located<T> { file: string; item: T }
 
@@ -50,12 +89,16 @@ export interface ServiceGroup {
 	name: string;
 	category: string;
 	about: string;
+	homepage?: string;
+	hosts: string[];
+	/** packages the calls go through */
+	packages: string[];
 	sites: Located<CallSite>[];
 	files: string[];
-	/** lines that actually talk to the service (not client setup or URL mentions) */
+	/** lines that actually talk to it (not client setup) */
 	calls: number;
-	/** a named service (Stripe, AWS S3) rather than a bare host or unknown destination */
-	known: boolean;
+	/** has a real name (a package or a host), as opposed to a config name or an unknown address */
+	named: boolean;
 }
 
 export interface EnvVar {
@@ -70,6 +113,10 @@ export interface EnvVar {
 	reason?: string;
 }
 
+export function isNamed(category: string): boolean {
+	return category === PACKAGE || category === HTTP || category === INTERNAL;
+}
+
 export class Model {
 	private files = new Map<string, FileResult>();
 	private readonly changed = new vscode.EventEmitter<void>();
@@ -78,19 +125,18 @@ export class Model {
 	scanning = false;
 	/** names from .env.example-style files; undefined if the project has none */
 	documented: Set<string> | undefined;
-	/** third-party packages whose source wasn't installed, so the dependency scan couldn't check them */
+	packages: PackageInfo[] = [];
 	unchecked: { name: string; calls: number }[] = [];
+	manifests: string[] = [];
+	fetched: string[] = [];
+	/** narrows the services view: matched against names, categories, packages and file paths */
+	filter = '';
 
-	/** Calls found by scanning installed dependencies the catalog doesn't know. */
-	addDeps(msg: DepsMessage, full: boolean): void {
-		if (full) {
-			this.unchecked = msg.unchecked;
-		}
-		for (const [path, calls] of Object.entries(msg.calls)) {
-			const f = this.files.get(path) ?? { path, lang: '', calls: [], env: [] };
-			f.calls = [...f.calls.filter(c => c.via !== 'dependency scan'), ...calls].sort((a, b) => a.line - b.line);
-			this.files.set(path, f);
-		}
+	setDeps(msg: DepsMessage): void {
+		this.packages = msg.packages ?? [];
+		this.unchecked = msg.unchecked ?? [];
+		this.manifests = msg.manifests ?? [];
+		this.fetched = msg.fetched ?? [];
 	}
 
 	clear(): void {
@@ -114,7 +160,15 @@ export class Model {
 		return this.files.get(path);
 	}
 
-	services(includeSetup = true): ServiceGroup[] {
+	allFiles(): FileResult[] {
+		return [...this.files.values()];
+	}
+
+	package(name: string): PackageInfo | undefined {
+		return this.packages.find(p => p.name === name);
+	}
+
+	services(includeSetup = true, filter = ''): ServiceGroup[] {
 		const byName = new Map<string, ServiceGroup>();
 		for (const f of this.files.values()) {
 			for (const c of f.calls) {
@@ -123,12 +177,23 @@ export class Model {
 				}
 				let g = byName.get(c.service);
 				if (!g) {
-					g = { name: c.service, category: c.category, about: c.about, sites: [], files: [], calls: 0, known: !GENERIC_CATEGORIES.has(c.category) };
+					g = {
+						name: c.service, category: c.category, about: c.about, homepage: c.homepage || undefined, hosts: [], packages: [],
+						sites: [], files: [], calls: 0, named: isNamed(c.category),
+					};
 					byName.set(c.service, g);
 				}
 				g.sites.push({ file: f.path, item: c });
 				if (c.kind === 'call') {
 					g.calls++;
+				}
+				for (const h of c.hosts ?? []) {
+					if (!g.hosts.includes(h)) {
+						g.hosts.push(h);
+					}
+				}
+				if (c.package && !g.packages.includes(c.package)) {
+					g.packages.push(c.package);
 				}
 			}
 		}
@@ -136,13 +201,19 @@ export class Model {
 			g.files = [...new Set(g.sites.map(s => s.file))].sort();
 			g.sites.sort((a, b) => a.file.localeCompare(b.file) || a.item.line - b.item.line);
 		}
-		// named services first (most used first), then raw hosts, internal services, and unknown destinations last
-		const rank = (g: ServiceGroup) => g.name === UNKNOWN ? 3 : g.category === 'internal service' ? 2 : g.known ? 0 : 1;
-		// named services (catalog or found by dependency scan) the code actually calls come first, by how
-		// much; then ones it only sets up or mentions; on a tie, catalog services before scanned packages
-		return [...byName.values()].sort((a, b) => rank(a) - rank(b) || Number(b.calls > 0) - Number(a.calls > 0)
-			|| b.calls - a.calls || Number(a.category === UNLISTED) - Number(b.category === UNLISTED)
-			|| b.sites.length - a.sites.length || a.name.localeCompare(b.name));
+		let groups = [...byName.values()];
+		const q = filter.trim().toLowerCase();
+		if (q) {
+			groups = groups.filter(g => g.name.toLowerCase().includes(q) || g.category.toLowerCase().includes(q)
+				|| g.packages.some(p => p.toLowerCase().includes(q)) || g.files.some(f => f.toLowerCase().includes(q)));
+		}
+		// named destinations first; within a kind, the ones the code actually calls, most used first
+		const rank = (g: ServiceGroup) => {
+			const i = CATEGORY_ORDER.indexOf(g.category);
+			return i < 0 ? CATEGORY_ORDER.length : i <= 1 ? 0 : i;
+		};
+		return groups.sort((a, b) => rank(a) - rank(b) || Number(b.calls > 0) - Number(a.calls > 0)
+			|| b.calls - a.calls || b.sites.length - a.sites.length || a.name.localeCompare(b.name));
 	}
 
 	envVars(): EnvVar[] {
@@ -158,40 +229,39 @@ export class Model {
 				v.required ||= !e.default;
 			}
 		}
-		const services = this.services().filter(s => s.known);
+		const services = this.services().filter(s => s.named);
 		for (const v of byName.values()) {
 			if (this.documented) {
 				v.documented = this.documented.has(v.name);
 			}
-			// 1. passed straight into a client on the same line/statement: S3Client({ region: process.env.REGION })
+			// 1. passed straight into a client on the same statement: S3Client({ region: process.env.REGION })
 			for (const r of v.reads) {
-				const hit = this.files.get(r.file)?.calls.find(c => !GENERIC_CATEGORIES.has(c.category)
-					&& r.item.line >= c.line && r.item.line <= c.end_line);
+				const hit = this.files.get(r.file)?.calls.find(c => isNamed(c.category) && r.item.line >= c.line && r.item.line <= c.end_line);
 				if (hit) {
 					v.service = hit.service;
-					v.reason = `passed to the ${hit.service} client in ${r.file}:${r.item.line}`;
+					v.reason = `passed to ${hit.service} in ${r.file}:${r.item.line}`;
 					break;
 				}
 			}
 			if (v.service) {
 				continue;
 			}
-			// 2. named after the service, as a whole word: STRIPE_SECRET_KEY, AWS_REGION, MONGODB_URI (MONGO_URL too).
-			// On a tie, the service whose name matches most completely wins: OPENAI_API_KEY -> OpenAI, not Azure OpenAI.
+			// 2. named after it, as whole words: STRIPE_SECRET_KEY -> stripe, RESEND_API_KEY -> api.resend.com.
+			// At least half of the distinctive words of the name must match.
 			const tokens = v.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-			const matches = (w: string) => tokens.some(t => t === w || (w.length >= 4 && t.startsWith(w)) || (t.length >= 5 && w.startsWith(t)));
-			let best: { name: string; score: number } | undefined;
+			const matches = (w: string) => tokens.some(t => t === w || (w.length >= 5 && t.startsWith(w)) || (t.length >= 5 && w.startsWith(t)));
+			// on a tie, the package beats a host of the same name: OPENAI_API_KEY is for openai, not api.openai.com
+			let best: { name: string; score: number; pkg: boolean } | undefined;
 			for (const s of services) {
 				const ws = serviceWords(s.name);
-				const hit = ws.filter(matches).length;
-				const score = hit / Math.max(ws.length, 1);
-				// a package found by dependency scan has no curated name: every word of it must match
-				// (DAYTONA_API_KEY -> daytona), or "agent" from agent_framework_openai would claim AGENTIC_*
-				if (s.category === UNLISTED && score < 1) {
+				if (!ws.length) {
 					continue;
 				}
-				if (hit && (!best || score > best.score)) {
-					best = { name: s.name, score };
+				const hit = ws.filter(matches).length;
+				const score = hit / ws.length;
+				const pkg = s.category === PACKAGE;
+				if (hit && score >= 0.5 && (!best || score > best.score || (score === best.score && pkg && !best.pkg))) {
+					best = { name: s.name, score, pkg };
 				}
 			}
 			if (best) {
@@ -203,11 +273,15 @@ export class Model {
 	}
 }
 
-/** Distinctive words of a service name: "AWS S3" -> ["aws", "s3"], "Google Gemini / Vertex AI" -> ["gemini", "vertex"]. */
+/**
+ * Distinctive words of a package or host name: "@aws-sdk/client-s3" -> ["aws", "s3"], "api.resend.com" -> ["resend"],
+ * "google-genai" -> ["genai"]. Generic words (api, client, sdk, cloud, com) say nothing about which service it is.
+ */
 export function serviceWords(service: string): string[] {
-	const stop = new Set(['google', 'cloud', 'api', 'apis', 'the', 'and', 'sdk', 'server', 'remote', 'tools', 'service',
-		'sign', 'graph', 'conversions', 'meta', 'database', 'storage', 'search', 'blob', 'http', 'network', 'orm', 'sql', 'task', 'queue', 'exporter']);
+	const stop = new Set(['google', 'cloud', 'api', 'apis', 'the', 'and', 'sdk', 'client', 'clients', 'server', 'service', 'services',
+		'python', 'node', 'nodejs', 'golang', 'lib', 'core', 'official', 'async', 'http', 'https', 'rest', 'www', 'com', 'org', 'net',
+		'io', 'dev', 'app', 'admin', 'go', 'js', 'py', 'ts', 'v1', 'v2', 'v3', 'framework', 'agent', 'agents', 'lab', 'labs']);
 	// short words only when they are real acronyms (aws, s3, sqs, ses); no "in", "or", "ai"
-	const acronyms = new Set(['aws', 's3', 'sqs', 'sns', 'ses', 'gcs', 'mcp', 'kms']);
-	return service.toLowerCase().split(/[^a-z0-9]+/).filter(w => !stop.has(w) && (w.length >= 4 || acronyms.has(w)));
+	const acronyms = new Set(['aws', 's3', 'sqs', 'sns', 'ses', 'gcs', 'mcp', 'kms', 'fal', 'jwt']);
+	return [...new Set(service.toLowerCase().split(/[^a-z0-9]+/).filter(w => !stop.has(w) && (w.length >= 4 || acronyms.has(w))))];
 }

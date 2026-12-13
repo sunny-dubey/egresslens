@@ -57,6 +57,10 @@ export class Scanner {
 		if (site) {
 			args.push('--python-site', site);
 		}
+		// downloading package source to check it is opt-in, and never in a workspace the user hasn't trusted
+		if (config.get<boolean>('fetchPackages') && vscode.workspace.isTrusted) {
+			args.push('--fetch');
+		}
 		const started = Date.now();
 		return new Promise(resolve => {
 			const proc = spawn(this.binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -81,7 +85,9 @@ export class Scanner {
 					this.model.set(msg as FileResult);
 					refresh();
 				} else if (msg.type === 'deps') {
-					this.model.addDeps(msg as unknown as DepsMessage, extra.length === 0);
+					if (extra.length === 0) {
+						this.model.setDeps(msg as unknown as DepsMessage);
+					}
 					refresh();
 				} else if (msg.type === 'done' && extra.length === 0) {
 					const d = msg as { files: number; parsed: number; ms: number };

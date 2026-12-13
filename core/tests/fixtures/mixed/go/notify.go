@@ -21,3 +21,13 @@ func Pay() {
 	_ = key
 	paymentintent.New(nil)
 }
+
+type Notifier struct{ q *sqs.Client }
+
+func (n *Notifier) queue() *sqs.Client { return n.q }
+
+// calls through a method's declared result type; a functional option isn't a call
+func (n *Notifier) Flush(ctx context.Context) {
+	_ = sqs.WithRegion("eu-west-1")
+	_, _ = n.queue().SendMessage(ctx, nil)
+}

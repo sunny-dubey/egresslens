@@ -1,10 +1,42 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (preview)
 
-- **Dependency scanning**: calls into third-party SDKs that aren't in the catalog are found by reading the installed package's source (`node_modules`, Python environments, Go module cache). Network-centric packages count fully; other packages only where the called class or function makes network calls. Packages that aren't installed are reported as unchecked.
-- "Needed to run locally" separates variables with and without a default, flags ones missing from `.env.example`, and links keys to a service only when they're named after it or passed straight into its client.
-- Services that are only set up or mentioned say so, instead of "0 calls". Optional grouping by category.
+- **Deciding about the stack**:
+  - **Usage profiles**: the API calls each service is used for, the parts of the project that use it, and how deep it goes (*one place*, *contained*, *spread*).
+  - **Possible overlaps** with evidence: the same destination reached two ways, a package built on another that's also used directly, look-alike SDKs, shared topics.
+  - **Export stack brief**: everything above as Markdown.
+- **Advisor** (optional): asks a language model you choose for each service's role, alternatives and trade-offs. It works with any OpenAI-compatible endpoint; with a local Ollama nothing leaves the machine. Only a code-free summary is sent, and you can see it first. Requests are batched to fit small local models, and cut-off answers are recovered.
+- **Go**:
+  - package descriptions come from package doc comments;
+  - calls through declared result types of the file's own functions and methods are followed;
+  - functional options (`WithX`) aren't counted as network calls.
+- Packages report their direct dependencies and keywords. The project's own modules are no longer listed as "not checked".
+
+- **No more service catalog.** Detection comes from the packages the project uses:
+  - EgressLens reads each one's installed source and works out which of its functions and classes reach the language's built-in network functions, following inheritance, attributes and dependencies;
+  - calls are judged per function (`jwt.PyJWKClient` counts, `jwt.decode` doesn't);
+  - summaries are cached per package version, across projects.
+  
+  It works for any SDK, including private ones.
+- Names come from the code and the package's metadata:
+  - hosts from URLs and URL constants;
+  - configuration names such as `settings.PAYMENTS_BASE_URL` or `process.env.API_URL`;
+  - package descriptions, homepages and the hosts their code connects to.
+- **Overview page**:
+  - a summary and a map of what the project talks to;
+  - the keys you need;
+  - where to start reading;
+  - a legend;
+  - a page per service or package.
+  
+  It opens the first time a project is scanned.
+- **Packages that aren't installed** are listed as not checked. You can install the dependencies (the command is typed into a terminal for you), or let EgressLens download their source from npm, PyPI or the Go proxy to read it (`egresslens.fetchPackages`, opt-in, trusted workspaces only).
+- Filter the services view; group it by kind.
+- "Needed to run locally":
+  - separates variables with and without a default;
+  - flags ones missing from `.env.example`;
+  - links keys to what they configure when they're named after it or passed straight into it.
 
 ## 0.1.0 (preview)
 

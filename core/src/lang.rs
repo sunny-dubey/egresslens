@@ -1,5 +1,6 @@
-//! Per-language knowledge: grammar, ecosystem, which syntax nodes matter, and how to read imports.
-//! To add a language: add a variant, its grammar crate, node-type names, and an import parser.
+//! Per-language knowledge: grammar, ecosystem, which syntax nodes matter, how to read imports, and the
+//! language's own built-in network functions (the only network knowledge EgressLens starts from).
+//! To add a language: add a variant, its grammar crate, node-type names, an import parser and its seeds.
 
 use regex::Regex;
 use std::sync::OnceLock;
@@ -148,6 +149,61 @@ impl Lang {
     }
 
     /// Import statement text -> [(local name, binding)]; local name None = side-effect import.
+    /// The standard library's OUTBOUND network functions, as regexes on "<module>.<member chain>".
+    /// Everything else is found by following code to these. Inbound ones (listen, bind, serve) are
+    /// deliberately absent: a server receives traffic, it doesn't call out.
+    pub fn seeds(self) -> &'static [Regex] {
+        static PY: OnceLock<Vec<Regex>> = OnceLock::new();
+        static JS: OnceLock<Vec<Regex>> = OnceLock::new();
+        static GO: OnceLock<Vec<Regex>> = OnceLock::new();
+        let mk = |v: &[&str]| v.iter().map(|r| Regex::new(r).unwrap()).collect::<Vec<_>>();
+        match self {
+            Lang::Python => PY.get_or_init(|| mk(&[
+                r"^socket\.(create_connection|socket\.(connect|connect_ex|sendto))$",
+                r"^http\.client\.HTTPS?Connection(\.(request|putrequest|connect))?$",
+                r"^urllib\.request\.(urlopen|urlretrieve|Request|build_opener\.open|OpenerDirector\.open)$",
+                r"^(smtplib\.(SMTP|SMTP_SSL|LMTP)|ftplib\.FTP(_TLS)?|poplib\.POP3(_SSL)?|imaplib\.IMAP4(_SSL)?|telnetlib\.Telnet|xmlrpc\.client\.ServerProxy|nntplib\.NNTP)(\..+)?$",
+                r"^asyncio\.(open_connection|open_unix_connection|.*\.(create_connection|create_unix_connection|create_datagram_endpoint))$",
+            ])),
+            Lang::Go => GO.get_or_init(|| mk(&[
+                r"^net/http\.(Get|Post|PostForm|Head|NewRequest|NewRequestWithContext)$",
+                r"^net/http\.(Client|DefaultClient|Transport|DefaultTransport|RoundTripper)\.(Do|Get|Post|PostForm|Head|RoundTrip)$",
+                r"^net\.(Dial|DialTimeout|DialTCP|DialUDP|DialIP|DialUnix|Dialer\.(Dial|DialContext))$",
+                r"^crypto/tls\.(Dial|DialWithDialer|Dialer\.(Dial|DialContext))$",
+                r"^net/smtp\.(Dial|SendMail)$",
+                r"^net/rpc(/jsonrpc)?\.(Dial|DialHTTP)$",
+            ])),
+            _ => JS.get_or_init(|| mk(&[
+                r"^(node:)?https?\.(request|get)$",
+                r"^(node:)?(net|tls)\.(connect|createConnection|Socket\.connect)$",
+                r"^(node:)?http2\.connect$",
+                r"^(node:)?dgram\.createSocket\.send$",
+                r"^<global>\.(fetch|WebSocket|XMLHttpRequest|EventSource|sendBeacon)$",
+            ])),
+        }
+    }
+
+    /// Modules worth parsing a file for even before any package is known to be network-capable.
+    pub fn seed_tokens(self) -> &'static [&'static str] {
+        match self {
+            Lang::Python => &["socket", "http.client", "urllib", "smtplib", "ftplib", "poplib", "imaplib", "telnetlib",
+                              "xmlrpc", "nntplib", "open_connection", "create_connection"],
+            Lang::Go => &["\"net/http\"", "\"net\"", "\"crypto/tls\"", "\"net/smtp\"", "\"net/rpc"],
+            _ => &["fetch(", "WebSocket(", "XMLHttpRequest", "EventSource(", "sendBeacon", "'http'", "\"http\"", "'https'",
+                   "\"https\"", "'node:http", "\"node:http", "'net'", "\"net\"", "'node:net'", "\"node:net\"", "'tls'",
+                   "\"tls\"", "'http2'", "\"http2\"", "'dgram'", "\"dgram\""],
+        }
+    }
+
+    /// Environment-variable accessors: a file reading config is worth parsing.
+    pub fn env_tokens(self) -> &'static [&'static str] {
+        match self {
+            Lang::Python => &["environ", "getenv", "BaseSettings"],
+            Lang::Go => &["os.Getenv", "os.LookupEnv"],
+            _ => &["process.env", "import.meta.env"],
+        }
+    }
+
     pub fn parse_import(self, text: &str) -> Vec<(Option<String>, Binding)> {
         match self {
             Lang::Python => py_import(text),
@@ -213,9 +269,7 @@ fn py_import(text: &str) -> Vec<(Option<String>, Binding)> {
         let mut it = rest.splitn(2, " import ");
         let module = it.next().unwrap_or("").trim();
         let names = it.next().unwrap_or("");
-        if module.starts_with('.') {
-            return out; // relative: the project itself
-        }
+        // relative imports are recorded too (spec starts with "."): following calls inside a package needs them
         for item in names.split(',') {
             let item = item.trim();
             if item.is_empty() || item == "*" {

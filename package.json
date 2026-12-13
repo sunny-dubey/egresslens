@@ -1,13 +1,13 @@
 {
  "name": "egresslens",
  "displayName": "EgressLens",
- "description": "See every network call your code makes: which external services, where, and what you need to run it. For anyone new to a codebase.",
+ "description": "See what your code talks to over the network (services, packages, APIs), what each is used for, where they overlap, and what you need to run it. Python, Go, JS/TS.",
  "icon": "media/icon.png",
  "galleryBanner": {
   "color": "#0B3A82",
   "theme": "dark"
  },
- "version": "0.1.0",
+ "version": "0.2.0",
  "publisher": "sunny-dubey",
  "license": "MIT",
  "repository": {
@@ -63,7 +63,7 @@
    "egresslens": [
     {
      "id": "egresslens.services",
-     "name": "External services"
+     "name": "What it talks to"
     },
     {
      "id": "egresslens.env",
@@ -74,10 +74,15 @@
   "viewsWelcome": [
    {
     "view": "egresslens.services",
-    "contents": "Scanning this project for network calls\u2026\n[Scan now](command:egresslens.scan)"
+    "contents": "Scanning this project for network calls…\n[Open overview](command:egresslens.overview)\n[Scan now](command:egresslens.scan)"
    }
   ],
   "commands": [
+   {
+    "command": "egresslens.overview",
+    "title": "EgressLens: Open overview",
+    "icon": "$(preview)"
+   },
    {
     "command": "egresslens.scan",
     "title": "EgressLens: Rescan project",
@@ -89,30 +94,75 @@
     "icon": "$(copy)"
    },
    {
+    "command": "egresslens.filter",
+    "title": "EgressLens: Filter services…",
+    "icon": "$(search)"
+   },
+   {
+    "command": "egresslens.clearFilter",
+    "title": "EgressLens: Clear filter",
+    "icon": "$(clear-all)"
+   },
+   {
     "command": "egresslens.toggleSetup",
     "title": "EgressLens: Show/hide client setup lines",
     "icon": "$(filter)"
    },
    {
     "command": "egresslens.groupByCategory",
-    "title": "EgressLens: Group services by category",
+    "title": "EgressLens: Group by kind",
     "icon": "$(list-tree)"
+   },
+   {
+    "command": "egresslens.showService",
+    "title": "EgressLens: Open service page"
+   },
+   {
+    "command": "egresslens.installDependencies",
+    "title": "EgressLens: Install dependencies (to check unchecked packages)"
+   },
+   {
+    "command": "egresslens.fetchPackages",
+    "title": "EgressLens: Download package source to check it"
+   },
+   {
+    "command": "egresslens.exportBrief",
+    "title": "EgressLens: Export stack brief",
+    "icon": "$(output)"
+   },
+   {
+    "command": "egresslens.askAdvisor",
+    "title": "EgressLens: Ask for alternatives (advisor)",
+    "icon": "$(lightbulb)"
+   },
+   {
+    "command": "egresslens.configureAdvisor",
+    "title": "EgressLens: Choose the advisor's model"
+   },
+   {
+    "command": "egresslens.forgetAdvice",
+    "title": "EgressLens: Forget the advisor's answers"
    }
   ],
   "menus": {
    "view/title": [
     {
-     "command": "egresslens.groupByCategory",
+     "command": "egresslens.overview",
      "when": "view == egresslens.services",
      "group": "navigation@0"
     },
     {
-     "command": "egresslens.copyNotes",
-     "when": "view == egresslens.services",
+     "command": "egresslens.filter",
+     "when": "view == egresslens.services && !egresslens.filtered",
      "group": "navigation@1"
     },
     {
-     "command": "egresslens.toggleSetup",
+     "command": "egresslens.clearFilter",
+     "when": "view == egresslens.services && egresslens.filtered",
+     "group": "navigation@1"
+    },
+    {
+     "command": "egresslens.groupByCategory",
      "when": "view == egresslens.services",
      "group": "navigation@2"
     },
@@ -120,6 +170,38 @@
      "command": "egresslens.scan",
      "when": "view == egresslens.services",
      "group": "navigation@3"
+    },
+    {
+     "command": "egresslens.copyNotes",
+     "when": "view == egresslens.services",
+     "group": "more@1"
+    },
+    {
+     "command": "egresslens.toggleSetup",
+     "when": "view == egresslens.services",
+     "group": "more@2"
+    },
+    {
+     "command": "egresslens.exportBrief",
+     "when": "view == egresslens.services",
+     "group": "2_export@1"
+    }
+   ],
+   "view/item/context": [
+    {
+     "command": "egresslens.showService",
+     "when": "view == egresslens.services && viewItem == service",
+     "group": "navigation@0"
+    },
+    {
+     "command": "egresslens.installDependencies",
+     "when": "view == egresslens.services && viewItem == unchecked",
+     "group": "navigation@0"
+    },
+    {
+     "command": "egresslens.fetchPackages",
+     "when": "view == egresslens.services && viewItem == unchecked",
+     "group": "navigation@1"
     }
    ],
    "commandPalette": [
@@ -130,6 +212,14 @@
     {
      "command": "egresslens.groupByCategory",
      "when": "false"
+    },
+    {
+     "command": "egresslens.showService",
+     "when": "false"
+    },
+    {
+     "command": "egresslens.clearFilter",
+     "when": "egresslens.filtered"
     }
    ]
   },
@@ -155,6 +245,27 @@
      "type": "string",
      "default": "",
      "description": "Python site-packages folder to check unknown packages in, if the project's environment isn't in .venv / venv / env (e.g. a Poetry or conda environment)."
+    },
+    "egresslens.fetchPackages": {
+     "type": "boolean",
+     "default": false,
+     "scope": "resource",
+     "markdownDescription": "Download the source of imported packages that aren't installed (from npm, PyPI and the Go module proxy) to check whether they talk to the network. Nothing is installed or run; only in trusted workspaces."
+    },
+    "egresslens.openOverview": {
+     "type": "boolean",
+     "default": true,
+     "description": "Open the overview the first time a project is scanned."
+    },
+    "egresslens.advisor.endpoint": {
+     "type": "string",
+     "default": "",
+     "markdownDescription": "OpenAI-compatible endpoint the advisor asks (up to `/v1`), e.g. `http://localhost:11434/v1` for a local Ollama. Empty: the advisor is off. Set it with **EgressLens: Choose the advisor's model**; the API key, if any, is kept in VS Code's secret storage."
+    },
+    "egresslens.advisor.model": {
+     "type": "string",
+     "default": "",
+     "description": "Model name for the advisor."
     }
    }
   }
