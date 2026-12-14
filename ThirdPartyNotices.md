@@ -28,6 +28,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Header photo
+
+`media/hero/crosswalk.jpg`: photo by Dima Pechurin, https://unsplash.com/photos/0WTgOAS1ew8, used under the Unsplash License (https://unsplash.com/license).
+
 ## Rust crates in the scanner (84)
 
 - adler2 2.0.1: 0BSD OR MIT OR Apache-2.0
