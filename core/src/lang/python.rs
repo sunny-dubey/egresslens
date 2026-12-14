@@ -1,14 +1,18 @@
 //! Python: tree-sitter node kinds, built-in network functions, and how imports bind names.
 
-use super::{b, Binding};
+use super::kinds::{PyField as F, PyKind as K};
+use super::{b, Binding, NO_FIELD};
 
-pub const FUNCTION_KINDS: &[&str] = &["function_definition"];
-pub const CLASS_KINDS: &[&str] = &["class_definition"];
-pub const CALL_KINDS: &[&str] = &["call"];
-pub const STRING_KINDS: &[&str] = &["string"];
-pub const IMPORT_KINDS: &[&str] = &["import_statement", "import_from_statement"];
-pub const DECL_KINDS: &[&str] = &["assignment", "with_item", "as_pattern"];
-pub const PARAM_KINDS: &[(&str, &str, &str)] = &[("typed_parameter", "", "type"), ("typed_default_parameter", "name", "type")];
+pub const FUNCTION_KINDS: &[&str] = &[K::FunctionDefinition.as_str()];
+pub const CLASS_KINDS: &[&str] = &[K::ClassDefinition.as_str()];
+pub const CALL_KINDS: &[&str] = &[K::Call.as_str()];
+pub const STRING_KINDS: &[&str] = &[K::String.as_str()];
+pub const IMPORT_KINDS: &[&str] = &[K::ImportStatement.as_str(), K::ImportFromStatement.as_str()];
+pub const DECL_KINDS: &[&str] = &[K::Assignment.as_str(), K::WithItem.as_str(), K::AsPattern.as_str()];
+pub const PARAM_KINDS: &[(&str, &str, &str)] = &[
+    (K::TypedParameter.as_str(), NO_FIELD, F::Type.as_str()),
+    (K::TypedDefaultParameter.as_str(), F::Name.as_str(), F::Type.as_str()),
+];
 
 pub const SEEDS: &[&str] = &[
     r"^socket\.(create_connection|socket\.(connect|connect_ex|sendto))$",

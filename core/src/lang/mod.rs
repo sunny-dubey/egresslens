@@ -8,6 +8,16 @@ mod go;
 mod js;
 mod python;
 
+/// `PyKind`, `GoKind`, `JsKind` (node kinds) and `PyField`, `GoField`, `JsField` (field names), generated
+/// by `build.rs` from each grammar's node-types.json. The rule files name kinds through them, so a kind a
+/// grammar update renames or removes stops the build instead of silently matching nothing.
+mod kinds {
+    include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
+}
+
+/// In `PARAM_KINDS`: the parameter's name is a plain child, not a named field (Python's `typed_parameter`).
+const NO_FIELD: &str = "";
+
 use regex::Regex;
 use std::sync::OnceLock;
 

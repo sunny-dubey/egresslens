@@ -1,16 +1,17 @@
 //! Go: tree-sitter node kinds, built-in network functions, and how imports bind names.
 
+use super::kinds::{GoField as F, GoKind as K};
 use super::{b, Binding};
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub const FUNCTION_KINDS: &[&str] = &["function_declaration", "method_declaration"];
+pub const FUNCTION_KINDS: &[&str] = &[K::FunctionDeclaration.as_str(), K::MethodDeclaration.as_str()];
 pub const CLASS_KINDS: &[&str] = &[];
-pub const CALL_KINDS: &[&str] = &["call_expression"];
-pub const STRING_KINDS: &[&str] = &["interpreted_string_literal", "raw_string_literal"];
-pub const IMPORT_KINDS: &[&str] = &["import_declaration"];
-pub const DECL_KINDS: &[&str] = &["short_var_declaration", "var_spec", "assignment_statement"];
-pub const PARAM_KINDS: &[(&str, &str, &str)] = &[("parameter_declaration", "name", "type")];
+pub const CALL_KINDS: &[&str] = &[K::CallExpression.as_str()];
+pub const STRING_KINDS: &[&str] = &[K::InterpretedStringLiteral.as_str(), K::RawStringLiteral.as_str()];
+pub const IMPORT_KINDS: &[&str] = &[K::ImportDeclaration.as_str()];
+pub const DECL_KINDS: &[&str] = &[K::ShortVarDeclaration.as_str(), K::VarSpec.as_str(), K::AssignmentStatement.as_str()];
+pub const PARAM_KINDS: &[(&str, &str, &str)] = &[(K::ParameterDeclaration.as_str(), F::Name.as_str(), F::Type.as_str())];
 
 pub const SEEDS: &[&str] = &[
     r"^net/http\.(Get|Post|PostForm|Head|NewRequest|NewRequestWithContext)$",

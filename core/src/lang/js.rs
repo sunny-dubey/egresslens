@@ -1,19 +1,33 @@
 //! JavaScript, TypeScript and TSX (one set of rules): tree-sitter node kinds, built-in network
 //! functions, globals, and how imports bind names.
 
+use super::kinds::{JsField as F, JsKind as K};
 use super::{b, Binding};
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub const FUNCTION_KINDS: &[&str] = &["function_declaration", "generator_function_declaration", "method_definition", "arrow_function",
-                                      "function_expression", "function"];
-pub const CLASS_KINDS: &[&str] = &["class_declaration", "class", "abstract_class_declaration"];
-pub const CALL_KINDS: &[&str] = &["call_expression", "new_expression"];
-pub const STRING_KINDS: &[&str] = &["string", "template_string"];
-pub const IMPORT_KINDS: &[&str] = &["import_statement"];
-pub const DECL_KINDS: &[&str] = &["variable_declarator", "assignment_expression", "public_field_definition", "field_definition"];
-pub const PARAM_KINDS: &[(&str, &str, &str)] = &[("required_parameter", "pattern", "type"), ("optional_parameter", "pattern", "type"),
-                                                 ("public_field_definition", "name", "type")];
+pub const FUNCTION_KINDS: &[&str] = &[
+    K::FunctionDeclaration.as_str(),
+    K::GeneratorFunctionDeclaration.as_str(),
+    K::MethodDefinition.as_str(),
+    K::ArrowFunction.as_str(),
+    K::FunctionExpression.as_str(),
+];
+pub const CLASS_KINDS: &[&str] = &[K::ClassDeclaration.as_str(), K::Class.as_str(), K::AbstractClassDeclaration.as_str()];
+pub const CALL_KINDS: &[&str] = &[K::CallExpression.as_str(), K::NewExpression.as_str()];
+pub const STRING_KINDS: &[&str] = &[K::String.as_str(), K::TemplateString.as_str()];
+pub const IMPORT_KINDS: &[&str] = &[K::ImportStatement.as_str()];
+pub const DECL_KINDS: &[&str] = &[
+    K::VariableDeclarator.as_str(),
+    K::AssignmentExpression.as_str(),
+    K::PublicFieldDefinition.as_str(),
+    K::FieldDefinition.as_str(),
+];
+pub const PARAM_KINDS: &[(&str, &str, &str)] = &[
+    (K::RequiredParameter.as_str(), F::Pattern.as_str(), F::Type.as_str()),
+    (K::OptionalParameter.as_str(), F::Pattern.as_str(), F::Type.as_str()),
+    (K::PublicFieldDefinition.as_str(), F::Name.as_str(), F::Type.as_str()),
+];
 
 /// Network functions that need no import: (name in code, the symbol it stands for)
 pub const GLOBALS: &[(&str, &str)] = &[("fetch", "<global>.fetch"), ("XMLHttpRequest", "<global>.XMLHttpRequest"),
