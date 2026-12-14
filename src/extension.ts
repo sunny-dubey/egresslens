@@ -1,7 +1,7 @@
 // EgressLens: what does this codebase talk to over the network, where, and what do I need to run it?
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { enableFetch, installDependencies } from './actions';
+import { enableFetch, fetchAllowed, installDependencies } from './actions';
 import { brief, Cluster, clusters } from './insight';
 import { Model, ServiceGroup } from './model';
 import { onboardingNotes } from './notes';
@@ -12,7 +12,7 @@ import { EnvTree, Lenses, ServicesTree } from './views';
 const SCANNED = /\.(py|js|jsx|mjs|cjs|ts|tsx|mts|cts|go)$/;
 
 /** Returned for integration tests; not a public API. */
-export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string; brief: () => string; clusters: () => Cluster[] }
+export interface TestApi { model: Model; scanner: Scanner; services: ServicesTree; env: EnvTree; notes: () => string; brief: () => string; clusters: () => Cluster[]; fetchAllowed: () => boolean }
 
 export async function activate(context: vscode.ExtensionContext): Promise<TestApi | undefined> {
 	const folder = vscode.workspace.workspaceFolders?.[0];
@@ -29,7 +29,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 	const storage = context.storageUri ?? context.globalStorageUri;
 	await vscode.workspace.fs.createDirectory(storage);
 	const model = new Model();
-	const scanner = new Scanner(binary, root, path.join(storage.fsPath, 'scan-cache.json'), model, log);
+	const scanner = new Scanner(binary, root, path.join(storage.fsPath, 'scan-cache.json'), model, log, () => fetchAllowed(context));
 
 	const services = new ServicesTree(model, root);
 	services.view = vscode.window.createTreeView('egresslens.services', { treeDataProvider: services, showCollapseAll: true });
@@ -120,7 +120,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		}),
 		vscode.commands.registerCommand('egresslens.clearFilter', () => setFilter('')),
 		vscode.commands.registerCommand('egresslens.installDependencies', () => installDependencies(root, model)),
-		vscode.commands.registerCommand('egresslens.fetchPackages', () => enableFetch()),
+		vscode.commands.registerCommand('egresslens.fetchPackages', () => enableFetch(context)),
 		// keep results fresh as the newcomer edits: rescan only the saved file
 		vscode.workspace.onDidSaveTextDocument(doc => {
 			const rel = path.relative(root, doc.uri.fsPath);
@@ -146,7 +146,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		});
 	}
 	const api: TestApi = { model, scanner, services, env, notes: () => onboardingNotes(model, folder.name),
-		brief: () => brief(model, folder.name), clusters: () => clusters(model) };
+		brief: () => brief(model, folder.name), clusters: () => clusters(model), fetchAllowed: () => fetchAllowed(context) };
 	return api;
 }
 

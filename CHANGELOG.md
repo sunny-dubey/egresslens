@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Security:** a repository's own settings can no longer choose the program EgressLens runs (`egresslens.binaryPath` is now machine-scoped), and in Restricted Mode the path and download settings are ignored. Downloading package source needs your own consent: a repository that commits `"egresslens.fetchPackages": true` no longer turns it on.
+- **Security:** package names and versions taken from a repository's lockfiles are checked before they become folders or URLs, so a crafted lockfile can't make a download write outside EgressLens's cache. Unpacking a download stops at 200 MB.
+- Fixed: non-ASCII text right before a URL (`"请访问https://…"`) crashed the scan.
+- Licences: TLS for downloads now uses your operating system's certificates instead of a bundled list (`webpki-roots`, whose CDLA licence isn't OSI-approved). `ThirdPartyNotices.md` now covers every Rust crate in the scanner.
+
 ## 0.3.0
 
 - **A map you can zoom into.** The overview's map now shows the parts of your code on one side and what they talk to on the other, with lines weighted by calls. Things that belong together are grouped in boxes: addresses on the same site, packages built on each other, look-alike SDKs, packages that share a topic. Every group says why it exists. Click a box to zoom onto it; click anything to see what it's connected to. Positions are computed, not random, so the same project always draws the same map. Drawn with Cytoscape.js (MIT), bundled with the extension; nothing is loaded from the network.

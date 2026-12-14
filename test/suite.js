@@ -125,5 +125,15 @@ exports.run = async function () {
 	const ids = vscode.extensions.all.find(e => e.packageJSON.name === 'egresslens').packageJSON.contributes;
 	assert.ok(!JSON.stringify(ids).match(/advisor|llm|model/i), 'no language-model features');
 
+	// a repository's own settings never choose the program that runs or turn on downloads
+	const props = ext.packageJSON.contributes.configuration.properties;
+	assert.strictEqual(props['egresslens.binaryPath'].scope, 'machine', 'binaryPath is never read from a workspace');
+	assert.deepStrictEqual(ext.packageJSON.capabilities.untrustedWorkspaces.restrictedConfigurations.sort(),
+		['egresslens.binaryPath', 'egresslens.fetchPackages', 'egresslens.pythonSitePackages']);
+	const cfg = vscode.workspace.getConfiguration('egresslens');
+	await cfg.update('fetchPackages', true, vscode.ConfigurationTarget.Workspace);
+	assert.strictEqual(api.fetchAllowed(), false, 'a committed fetchPackages: true is not consent');
+	await cfg.update('fetchPackages', undefined, vscode.ConfigurationTarget.Workspace);
+
 	console.log('ALL EGRESSLENS INTEGRATION CHECKS PASSED');
 };
