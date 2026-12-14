@@ -9,9 +9,18 @@
 
 Projects today are mostly glue: a language, a database or two, a few LLM providers and a handful of third-party APIs. EgressLens reads the code, and the source of the packages it uses, and tells you everything it reaches over the network. It needs no list of known services, sends nothing anywhere, and gives the same answer every time.
 
-![The EgressLens overview for Notifuse, an open-source email platform: a map of its code on the left and what it talks to on the right, with the Notifuse addresses grouped together](media/screenshot-overview.png)
+![The EgressLens overview for a small Python, Go and TypeScript app: its code on the left, the services and packages it talks to on the right, with the OpenAI SDK and api.openai.com grouped together](media/screenshot-overview.png)
 
-*The overview for [Notifuse](https://github.com/Notifuse/notifuse), an open-source email platform: Postgres through lib/pq, Postmark, Mailgun, Mailjet, SES, SMTP and its own APIs.*
+## Why it's useful
+
+Every outbound call is a dependency you have to run, pay for, secure and one day replace. They're also the hardest dependencies to see: they hide behind SDKs, wrapper classes, configuration and environment variables, spread across many files. EgressLens puts them on one page.
+
+- **Know a codebase in minutes.** See what a project talks to before reading its code, and where each call lives.
+- **Get it running without asking around.** Know which keys and addresses you need, and which are missing from `.env.example`.
+- **See your stack as it is, not as the docs say.** Count the LLM providers, payment APIs and databases the code actually uses, and spot two tools doing one job.
+- **Catch new dependencies early.** A new SDK, a new URL or a new key shows up as soon as the file is saved, and in review before it's merged.
+- **Answer privacy and security questions with evidence.** Which third parties can our data reach, and from which line?
+- **Trust the answer.** It's static analysis with no language models and no list of known services. The same code always gives the same result, and every finding says how it was recognised.
 
 ## Install
 
@@ -148,7 +157,7 @@ Speed on a laptop:
 | Repository | Files | First scan | Afterwards |
 |---|---|---|---|
 | Python + TS backend, 30 network packages | 1,250 | 3.9 s | 0.6 s |
-| Gitea (Go + JS) | 2,095 | 2.7 s | 0.3 s |
+| Go + JS web app | 2,095 | 2.7 s | 0.3 s |
 
 The first scan includes summarising the dependencies. Summaries are cached per package version and shared across projects, so the next project that uses the same packages starts faster. Results stream in as files finish, and saving a file rescans only that file.
 
