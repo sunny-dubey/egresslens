@@ -31,7 +31,7 @@ export class Overview {
 		}
 		const panel = vscode.window.createWebviewPanel('egresslens.overview', 'EgressLens', vscode.ViewColumn.Active,
 			{ enableScripts: true, retainContextWhenHidden: false,
-				localResourceRoots: Overview.extensionUri ? [vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor')] : [] });
+				localResourceRoots: Overview.extensionUri ? ['vendor', 'hero'].map(d => vscode.Uri.joinPath(Overview.extensionUri!, 'media', d)) : [] });
 		Overview.current = new Overview(panel, model, root, project, service);
 	}
 
@@ -77,9 +77,11 @@ export class Overview {
 		const groups = this.model.services();
 		const g = this.service ? groups.find(x => x.name === this.service) : undefined;
 		this.panel.title = g ? `EgressLens: ${g.name}` : `EgressLens: ${this.project}`;
-		const body = g ? this.servicePage(g) : this.home(groups);
 		const nonce = [...Array(24)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
 		const web = this.panel.webview;
+		// header photo, bundled with the extension (media/hero), credited in ThirdPartyNotices.md
+		const hero = Overview.extensionUri ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'hero', 'crosswalk.jpg')).toString() : undefined;
+		const body = g ? this.servicePage(g) : this.home(groups, hero);
 		// the map library is bundled with the extension (media/vendor), never fetched
 		const lib = Overview.extensionUri && !g ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor', 'cytoscape.min.js')) : undefined;
 		web.html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
@@ -89,12 +91,15 @@ export class Overview {
 	}
 
 	// ------------------------------------------------------------------ home
-	private home(groups: ServiceGroup[]): string {
+	private home(groups: ServiceGroup[], hero?: string): string {
 		const m = this.model;
 		const named = groups.filter(x => x.named);
 		const env = m.envVars();
 		const keys = env.filter(mustSet);
 		const out: string[] = [];
+		if (hero) {
+			out.push(`<div class="hero"><img src="${esc(hero)}" alt=""></div>`);
+		}
 		out.push(`<header><h1>What <span class="proj">${esc(this.project)}</span> talks to</h1>`);
 		if (m.scanning && !groups.length) {
 			out.push('<p class="lede">Scanning…</p></header>');
@@ -407,6 +412,10 @@ export class Overview {
 const CSS = `
 body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background);
   padding: 8px 28px 40px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
+.hero { position: relative; height: 170px; margin: 12px 0 -28px; border-radius: 8px; overflow: hidden; }
+.hero img { width: 100%; height: 100%; object-fit: cover; object-position: center 35%; display: block; }
+.hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 45%, var(--vscode-editor-background)); }
+header { position: relative; }
 h1 { font-size: 1.7em; font-weight: 600; margin: 18px 0 4px; display: flex; align-items: center; gap: 10px; }
 h1 .proj { color: var(--vscode-textLink-foreground); }
 h2 { font-size: 1.05em; font-weight: 600; margin: 22px 0 6px; text-transform: none; }

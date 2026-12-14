@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The overview has a header photo ("a delivery robot waits at a crosswalk at night", by Dima Pechurin on Unsplash), bundled with the extension and credited in `ThirdPartyNotices.md`.
 - **Security:** a repository's own settings can no longer choose the program EgressLens runs (`egresslens.binaryPath` is now machine-scoped), and in Restricted Mode the path and download settings are ignored. Downloading package source needs your own consent: a repository that commits `"egresslens.fetchPackages": true` no longer turns it on.
 - **Security:** package names and versions taken from a repository's lockfiles are checked before they become folders or URLs, so a crafted lockfile can't make a download write outside EgressLens's cache. Unpacking a download stops at 200 MB.
 - Fixed: non-ASCII text right before a URL (`"请访问https://…"`) crashed the scan.
