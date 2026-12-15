@@ -70,6 +70,17 @@ impl Project {
     }
 }
 
+/// A Python import that is the project's own module: one of its module names, or a module next to the importing
+/// file. Running a script puts its folder on sys.path, so `import common` finds `common.py` beside it, even when
+/// .gitignore hides that file from the scan (a committed file under an ignored pattern).
+fn is_sibling_or_local(project: &Project, from: &Path, spec: &str) -> bool {
+    let top = spec.split('.').next().unwrap_or("");
+    if top.is_empty() {
+        return false;
+    }
+    project.local_names.contains(top) || from.join(format!("{top}.py")).is_file() || from.join(top).join("__init__.py").is_file()
+}
+
 fn host_category(h: &str) -> &'static str {
     if h.ends_with(".svc") || h.contains(".svc.") || h.ends_with(".local") || h.ends_with(".internal") || h.ends_with(".cluster.local") {
         "internal service"
@@ -240,7 +251,7 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
                     out.push(site);
                 }
                 Verdict::Unchecked => {
-                    if lang == Lang::Python && ctx.project.local_names.contains(spec.split('.').next().unwrap_or("")) {
+                    if lang == Lang::Python && is_sibling_or_local(ctx.project, &from, &spec) {
                         continue; // not installed because it's the project's own module
                     }
                     *ctx.unchecked.entry(graph::package_of(lang, &spec)).or_default() += 1;
