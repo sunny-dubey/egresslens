@@ -5,6 +5,24 @@ import * as vscode from 'vscode';
 import { Model } from './model';
 
 /**
+ * True if the common install artifact directories exist for this project's ecosystems.
+ * node_modules for JS, .venv/venv/env for Python. Go uses a shared cache we can't easily locate.
+ */
+export function areDepsInstalled(root: string, manifests: string[]): boolean {
+	const has = (f: string) => manifests.includes(f) || fs.existsSync(path.join(root, f));
+	if (has('package.json') && !fs.existsSync(path.join(root, 'node_modules'))) {
+		return false;
+	}
+	if ((has('requirements.txt') || has('Pipfile') || has('uv.lock') || has('poetry.lock') || has('pyproject.toml'))
+		&& !fs.existsSync(path.join(root, '.venv'))
+		&& !fs.existsSync(path.join(root, 'venv'))
+		&& !fs.existsSync(path.join(root, 'env'))) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * The usual install command for each dependency file at the project root. Typed into a terminal, never run:
  * installing runs the project's own scripts, so the newcomer reads it and presses Enter themselves.
  */
