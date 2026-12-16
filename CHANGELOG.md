@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a real host whose name merely ends in a placeholder's (`api.counterexample.com`) was dropped as if it were `example.com`, and the call shown as "decided at runtime". A package's API hosts on code-hosting and vendor sites (`api.github.com`, `graph.microsoft.com`) were filtered out as documentation links; only those sites themselves now are.
+
 ## 0.3.1
 
 - The Marketplace and Extensions view now show the overview screenshot and badges in the README.

@@ -152,11 +152,16 @@ pub fn host_of(url: &str) -> Option<String> {
         return None; // format strings, templates
     }
     if host.is_empty() || !host.contains('.') || host == "localhost" || host.starts_with("127.") || host.starts_with("0.0.0.0")
-        || host.ends_with("example.com") || host.ends_with(".example") || host == "www.w3.org" || host.ends_with("schemas.microsoft.com")
-        || host.ends_with("schemas.xmlsoap.org") || host.ends_with("json-schema.org") {
+        || ["example.com", "schemas.microsoft.com", "schemas.xmlsoap.org", "json-schema.org"].iter().any(|d| on_domain(&host, d))
+        || host.ends_with(".example") || host == "www.w3.org" {
         return None;
     }
     Some(host)
+}
+
+/// `host` is `domain` or one of its subdomains: `api.example.com` is on example.com, `counterexample.com` isn't.
+pub fn on_domain(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
 fn join(b: &Binding, rest: &[String]) -> String {
@@ -872,4 +877,19 @@ pub fn extract(path: &str, lang: Lang, src: &[u8], parser: &mut Parser) -> FileF
     let mut seen = std::collections::HashSet::new();
     f.env.retain(|e| seen.insert((e.name.clone(), e.line)));
     f
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    /// Placeholder hosts are dropped on a dot boundary only: a real host that merely ends in "example.com" stays.
+    #[test]
+    fn placeholder_hosts_on_a_dot_boundary() {
+        assert_eq!(host_of("https://example.com/x"), None);
+        assert_eq!(host_of("https://api.example.com/v1"), None);
+        assert_eq!(host_of("https://api.counterexample.com/v1").as_deref(), Some("api.counterexample.com"));
+        assert_eq!(host_of("http://schemas.microsoft.com/x"), None);
+        assert_eq!(host_of("http://myschemas.microsoft.com.evil.io/x").as_deref(), Some("myschemas.microsoft.com.evil.io"));
+    }
 }

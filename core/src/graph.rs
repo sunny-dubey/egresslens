@@ -117,16 +117,20 @@ pub enum Target {
 
 /// Hosts that are documentation, specs or placeholders: never where a package sends requests.
 pub fn is_doc_host(h: &str) -> bool {
-    const D: &[&str] = &["github.com", "gitlab.com", "bitbucket.org", "wikipedia.org", "readthedocs.io", "readthedocs.org",
+    // documentation through and through, subdomains included
+    const D: &[&str] = &["wikipedia.org", "readthedocs.io", "readthedocs.org",
         "stackoverflow.com", "mozilla.org", "w3.org", "ietf.org", "rfc-editor.org", "python.org", "nodejs.org", "npmjs.com",
         "golang.org", "go.dev", "pkg.go.dev", "iso.org", "json-schema.org", "schema.org", "opensource.org", "apache.org",
         "creativecommons.org", "semver.org", "spdx.org", "codespeak.net", "purl.org", "purl.oclc.org", "xmlsoap.org",
-        "localhost", "127.0.0.1", "0.0.0.0", "dochub.mongodb.org", "googleapis.dev", "googlesource.com", "microsoft.com"];
+        "localhost", "127.0.0.1", "0.0.0.0", "dochub.mongodb.org", "googleapis.dev", "googlesource.com",
+        "learn.microsoft.com", "go.microsoft.com", "aka.ms"];
+    // sites whose pages are links, but whose subdomains are real APIs (api.github.com, graph.microsoft.com)
+    const SITES: &[&str] = &["github.com", "gitlab.com", "bitbucket.org", "microsoft.com"];
     let h = h.trim_start_matches("www.");
     h.starts_with("docs.") || h.starts_with("doc.") || h.starts_with("developer.") || h.starts_with("developers.")
         || h.starts_with("help.") || h.starts_with("support.") || h.starts_with("blog.") || h.starts_with("platform.")
         || h.starts_with("example.") || h.ends_with(".example") || h.ends_with(".test") || h.ends_with(".local") || h.ends_with(".invalid")
-        || h.contains("example.") || D.iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
+        || h.contains(".example.") || SITES.contains(&h) || D.iter().any(|d| crate::extract::on_domain(h, d))
 }
 
 /// Method names of built-in types (str, bytes, dict, list, arrays, numpy) and other names too common to
@@ -572,4 +576,22 @@ pub fn query(s: &Summary, path: &str) -> Option<Verdict> {
         return Some(Verdict::NotNet);
     }
     Some(if s.centric { Verdict::Net } else { Verdict::NotNet })
+}
+
+#[cfg(test)]
+mod doc_host_tests {
+    use super::is_doc_host;
+
+    /// A code-hosting or vendor site is a link, but its API subdomains are where packages send requests.
+    #[test]
+    fn api_subdomains_of_doc_sites_are_real() {
+        for doc in ["github.com", "www.github.com", "docs.github.com", "microsoft.com", "learn.microsoft.com",
+                    "en.wikipedia.org", "example.org", "api.example.org", "foo.readthedocs.io"] {
+            assert!(is_doc_host(doc), "{doc} should be a doc host");
+        }
+        for api in ["api.github.com", "uploads.github.com", "graph.microsoft.com", "gitlab.com.evil.io",
+                    "api.myexample.io", "api.counterexample.com"] {
+            assert!(!is_doc_host(api), "{api} should be a real host");
+        }
+    }
 }

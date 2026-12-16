@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Bump when seeds or the analysis change, so cached summaries are recomputed.
-const ENGINE: &str = "g27";
+const ENGINE: &str = "g28";
 const MAX_FILES: usize = 6000;
 const MAX_BYTES: u64 = 2_000_000;
 const MAX_DEPTH: usize = 12;
