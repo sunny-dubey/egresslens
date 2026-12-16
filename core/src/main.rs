@@ -35,7 +35,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c13";
+const CACHE_VERSION: &str = "c14";
+/// A file whose mtime is this close to the moment it was read may have changed again within the same
+/// timestamp tick (coarse clocks: FAT, HFS+, some network drives), so size and mtime can't vouch for it.
+const RACY_NANOS: u128 = 2_000_000_000;
 const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target", ".next", ".nuxt", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "third_party", ".git", "out", "bower_components", "Pods"];
 
@@ -43,6 +46,10 @@ const SKIP_DIRS: &[&str] = &["node_modules", "vendor", "dist", "build", "target"
 struct CacheEntry {
     size: u64,
     mtime: u128,
+    /// CRC-32 of the content, checked when size and mtime match but the entry is racy (see RACY_NANOS)
+    crc: u32,
+    /// wall-clock time (ns since the epoch) when the content was last read or checked
+    seen: u128,
     imports: Vec<String>,
     /// mentions a built-in network module or env accessor
     seedy: bool,
@@ -239,6 +246,7 @@ fn main() {
     }
     let o = parse_args();
     let t0 = Instant::now();
+    let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let root = deps::plain(o.root.canonicalize().unwrap_or_else(|_| {
         eprintln!("egresslens: no such directory {}", o.root.display());
         std::process::exit(2)
@@ -266,23 +274,36 @@ fn main() {
         let Ok(meta) = std::fs::metadata(&full) else { return (rel.clone(), *lang, None, None) };
         let size = meta.len();
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+        let mut read = None;
         if let Some(c) = cache.files.get(rel) {
             if c.size == size && c.mtime == mtime {
-                cached.fetch_add(1, Ordering::Relaxed);
-                return (rel.clone(), *lang, Some(c.clone()), None);
+                if mtime.saturating_add(RACY_NANOS) < c.seen {
+                    cached.fetch_add(1, Ordering::Relaxed);
+                    return (rel.clone(), *lang, Some(c.clone()), None);
+                }
+                // racy: written too close to when it was read, so compare the content
+                let Ok(src) = std::fs::read(&full) else { return (rel.clone(), *lang, None, None) };
+                if crc32fast::hash(&src) == c.crc {
+                    cached.fetch_add(1, Ordering::Relaxed);
+                    return (rel.clone(), *lang, Some(CacheEntry { seen: now, ..c.clone() }), None);
+                }
+                read = Some(src);
             }
         }
         if size > MAX_BYTES {
             large.fetch_add(1, Ordering::Relaxed);
             return (rel.clone(), *lang, None, None);
         }
-        let Ok(src) = std::fs::read(&full) else { return (rel.clone(), *lang, None, None) };
+        let src = match read {
+            Some(src) => src,
+            None => match std::fs::read(&full) { Ok(src) => src, Err(_) => return (rel.clone(), *lang, None, None) },
+        };
         let lines = src.iter().filter(|&&b| b == b'\n').count().max(1);
         if src.len() / lines > 400 {
             large.fetch_add(1, Ordering::Relaxed); // minified or generated
             return (rel.clone(), *lang, None, None);
         }
-        let e = CacheEntry { size, mtime, imports: quick_imports(*lang, &src), seedy: seedy(*lang, &src), facts: None };
+        let e = CacheEntry { size, mtime, crc: crc32fast::hash(&src), seen: now, imports: quick_imports(*lang, &src), seedy: seedy(*lang, &src), facts: None };
         (rel.clone(), *lang, Some(e), Some(src))
     }).collect();
 
