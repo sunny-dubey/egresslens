@@ -11,7 +11,7 @@
 use crate::extract::{Call, FileFacts};
 use crate::lang::Lang;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Summary {
@@ -213,7 +213,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
     let mut via: BTreeMap<String, usize> = BTreeMap::new();
     // files that reach a network package's client (boto3 -> botocore, axios -> follow-redirects)
     let mut ext_net_files: HashSet<usize> = HashSet::new();
-    struct C<'a> { file: usize, func: &'a str, t: Target, ctor: bool, seed: Option<String>, native: Option<String> }
+    struct C<'a> { file: usize, func: &'a str, path: &'a str, t: Target, ctor: bool, seed: Option<String>, native: Option<String> }
     let mut calls: Vec<C> = vec![];
     for (i, f) in files.iter().enumerate() {
         let lang = lang_of(f);
@@ -243,7 +243,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
             if native.is_some() {
                 *via.entry("compiled code".into()).or_default() += 1;
             }
-            calls.push(C { file: i, func: c.func.as_str(), t, ctor: c.ctor, seed, native });
+            calls.push(C { file: i, func: c.func.as_str(), path: c.path.as_str(), t, ctor: c.ctor, seed, native });
         }
     }
     // fixpoint over (file, qual) definitions
@@ -307,27 +307,99 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
         // get, close) only when most classes defining it in this package reach the network
         if is_generic_name(m) { net > 0 && net * 2 >= total } else { net > 0 }
     };
+    let class_of = |file: usize, func: &str| -> Option<String> {
+        def_index.get(&(file, func)).and_then(|d| d.class.clone())
+            .or_else(|| func.rsplit_once('.').map(|(cl, _)| cl.rsplit('.').next().unwrap_or(cl).to_string()))
+    };
+    // methods without a body of their own: a Protocol's or interface's stub (`def request(self): ...`) or an abstract
+    // `raise NotImplementedError`. The work is in the classes implementing it, so a call to one goes by name
+    // (urllib3's `conn: BaseHTTPConnection; conn.request()` runs HTTPConnection.request)
+    // A getter makes no calls either, so an empty body only counts on an interface (a Protocol or ABC subclass).
+    let busy: HashSet<(usize, &str)> = calls.iter().filter(|c| c.path != "NotImplementedError").map(|c| (c.file, c.func)).collect();
+    let raises: HashSet<(usize, &str)> = calls.iter().filter(|c| c.path == "NotImplementedError").map(|c| (c.file, c.func)).collect();
+    let interface = |cl: &str| bases.get(cl).is_some_and(|bs| bs.iter()
+        .any(|b| matches!(b.split('[').next().unwrap_or("").rsplit('.').next(), Some("Protocol" | "ABC"))));
+    let stubs: HashSet<(&str, &str)> = defs.iter()
+        .filter(|(i, d)| d.class.as_deref().is_some_and(|cl| cl != d.name && !busy.contains(&(*i, d.qual.as_str()))
+            && (raises.contains(&(*i, d.qual.as_str())) || interface(cl))))
+        .map(|(_, d)| (d.class.as_deref().unwrap_or(""), d.name.as_str())).collect();
+    // Calls the package's own code can't answer, judged by the code outside it that they reach (call index -> why):
+    let mut outside: HashMap<usize, String> = HashMap::new();
+    let imported_of: Vec<HashMap<&str, (&str, &str)>> = files.iter()
+        .map(|f| f.imported.iter().map(|(l, s, m)| (l.as_str(), (s.as_str(), m.as_str()))).collect()).collect();
+    // 1. a method inherited from a standard-library class: urllib3's HTTPConnection(http.client.HTTPConnection)
+    //    calling super().putrequest(). (Not from another package's class: what that package's summary says about a
+    //    name it doesn't define is a guess, and lxml's compiled ElementBase would make every docx element network.)
+    for (ci, c) in calls.iter().enumerate() {
+        let (m, from_base) = match &c.t {
+            Target::SelfMethod(m) => (m, 0),
+            Target::Method(m) if c.path.strip_prefix("super.") == Some(m.as_str()) => (m, 1),
+            _ => continue,
+        };
+        let Some(cl) = class_of(c.file, c.func) else { continue };
+        let line = lineage(&cl);
+        let line = &line[from_base.min(line.len())..];
+        // defined (or aliased) inside the package: the fixpoint follows it there
+        if line.iter().any(|k| class_methods.contains(&(k.as_str(), m.as_str())) || aliases.contains_key(&(k.clone(), m.clone()))) {
+            continue;
+        }
+        let lang = lang_of(&files[c.file]);
+        for base in line.iter().filter(|k| !classes.contains(k.as_str())) {
+            let (head, rest) = base.split_once('.').unwrap_or((base, ""));
+            let Some(&(spec, member)) = imported_of[c.file].get(head) else { continue };
+            let path = [member, rest, m.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(".");
+            if is_stdlib(lang, spec) && is_seed(lang, spec, &path) {
+                outside.insert(ci, format!("{spec}.{path} (built-in, inherited)"));
+                break;
+            }
+        }
+    }
+    // 2. a client from another package, then a method on it: requests' `conn = self.poolmanager.connection_from_url(u)`
+    //    then `conn.urlopen(..)`. The receiver's type is lost on the way, but the file got a client from that package:
+    //    a method name this package doesn't define, too distinctive to be a plain value's, is judged by that package.
+    let mut client_specs: Vec<BTreeSet<String>> = vec![BTreeSet::new(); files.len()];
+    for c in &calls {
+        if let Target::External(spec, path) = &c.t {
+            if ext_memo.get(&(spec.clone(), path.clone())) == Some(&Verdict::Client) {
+                client_specs[c.file].insert(spec.clone());
+            }
+        }
+    }
+    for (ci, c) in calls.iter().enumerate() {
+        let Target::Method(m) = &c.t else { continue };
+        if outside.contains_key(&ci) || method_defs.contains_key(m.as_str()) || defined.contains(m) || is_generic_name(m) || m.starts_with("__") {
+            continue;
+        }
+        let lang = lang_of(&files[c.file]);
+        for spec in &client_specs[c.file] {
+            let q = format!("{EXPLICIT}{m}");
+            let v = *ext_memo.entry((spec.clone(), q.clone())).or_insert_with(|| ext(lang, spec, &q));
+            if v == Verdict::Net {
+                outside.insert(ci, format!("{spec}.{m} (on a client from {spec})"));
+                break;
+            }
+        }
+    }
     loop {
         let mut changed = false;
-        for c in &calls {
+        for (ci, c) in calls.iter().enumerate() {
             // constructing a client isn't a network call: it mustn't make the constructor's caller "network"
             // (otherwise every __init__ that builds an http client would, by name, taint all __init__s)
             if c.func == "<module>" || c.ctor && !matches!(c.t, Target::Seed) && c.native.is_none() || net_defs.contains(&(c.file, c.func.to_string())) {
                 continue;
             }
-            let hit = c.native.is_some() || match &c.t {
+            let hit = c.native.is_some() || outside.contains_key(&ci) || match &c.t {
                 Target::Seed => true,
                 Target::External(spec, path) => ext_memo.get(&(spec.clone(), path.clone())) == Some(&Verdict::Net),
                 Target::Method(m) => unknown_receiver_net(m, &net_method_count),
                 Target::SelfMethod(m) => {
-                    let cls = def_index.get(&(c.file, c.func)).and_then(|d| d.class.clone())
-                        .or_else(|| c.func.rsplit_once('.').map(|(cl, _)| cl.rsplit('.').next().unwrap_or(cl).to_string()));
-                    match cls {
+                    match class_of(c.file, c.func) {
                         Some(cl) => {
                             let line = lineage(&cl);
                             // the nearest class in the hierarchy that defines it; else an alias (self._post = client.post)
                             if let Some(owner) = line.iter().find(|k| class_methods.contains(&(k.as_str(), m.as_str()))) {
                                 net_class_methods.contains(&(owner.clone(), m.clone()))
+                                    || stubs.contains(&(owner.as_str(), m.as_str())) && unknown_receiver_net(m, &net_method_count)
                             } else if let Some(t) = line.iter().find_map(|k| aliases.get(&(k.clone(), m.clone()))) {
                                 unknown_receiver_net(t, &net_method_count)
                             } else {
@@ -342,6 +414,7 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
                 Target::Own(n, Some(owner)) => {
                     if class_methods.contains(&(owner.as_str(), n.as_str())) {
                         net_class_methods.contains(&(owner.clone(), n.clone()))
+                            || stubs.contains(&(owner.as_str(), n.as_str())) && unknown_receiver_net(n, &net_method_count)
                     } else if classes.contains(owner.as_str()) {
                         unknown_receiver_net(n, &net_method_count) // inherited
                     } else {
@@ -353,7 +426,8 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
             };
             if hit {
                 net_defs.insert((c.file, c.func.to_string()));
-                let reason = if let Some(m) = &c.native { format!("{m} (compiled, uses the network)") } else { match &c.t {
+                let reason = if let Some(m) = &c.native { format!("{m} (compiled, uses the network)") }
+                    else if let Some(w) = outside.get(&ci) { w.clone() } else { match &c.t {
                     Target::Seed => format!("{} (built-in)", c.seed.clone().unwrap_or_default()),
                     Target::External(spec, path) => format!("{spec}.{path}"),
                     Target::Method(m) => format!("?.{m}"),
@@ -380,6 +454,28 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
                 }
                 changed = true;
             }
+        }
+        // a network function defined inside another and handed on as a value, not called by name (aiohttp's
+        // `handler = _connect_and_send_request; await handler(req)` in ClientSession._request): the enclosing
+        // function is where it runs
+        for (i, d) in &defs {
+            let Some((parent, _)) = d.qual.rsplit_once('.') else { continue };
+            if d.class.is_some() || !net_defs.contains(&(*i, d.qual.clone())) || net_defs.contains(&(*i, parent.to_string())) {
+                continue;
+            }
+            let Some(p) = def_index.get(&(*i, parent)) else { continue };
+            net_defs.insert((*i, parent.to_string()));
+            why.entry(parent.to_string()).or_insert_with(|| d.name.clone());
+            if p.class.is_some() && p.class.as_deref() != Some(p.name.as_str()) {
+                net_methods.insert(p.name.clone());
+                if net_class_methods.insert((p.class.clone().unwrap_or_default(), p.name.clone())) {
+                    *net_method_count.entry(p.name.clone()).or_default() += 1;
+                }
+            } else {
+                net_funcs.insert(p.name.clone());
+                net_file_funcs.insert((*i, p.name.clone()));
+            }
+            changed = true;
         }
         if !changed {
             break;
@@ -495,9 +591,16 @@ pub fn summarise(lang_of: &dyn Fn(&FileFacts) -> Lang, files: &[FileFacts], is_o
         hosts: top(hosts, 12), via: top(via, 4), files: files.len(), sql_drivers }
 }
 
+/// Prefix of a `query` path asking only what the package's own source shows: `!urlopen` is network if a function
+/// or method by that name reaches the network, never by the guess made for names it doesn't define.
+pub const EXPLICIT: &str = "!";
+
 /// What does calling `path` inside a summarised package do? `None`: the name is re-exported from
 /// another package, ask that one (`Summary::reexports`).
 pub fn query(s: &Summary, path: &str) -> Option<Verdict> {
+    if let Some(name) = path.strip_prefix(EXPLICIT) {
+        return Some(if s.network && (s.net_funcs.contains(name) || s.net_methods.contains(name)) { Verdict::Net } else { Verdict::NotNet });
+    }
     let segs: Vec<&str> = path.split('.').filter(|x| !x.is_empty()).collect();
     let Some(name) = segs.last().copied() else {
         return Some(if s.centric { Verdict::Client } else { Verdict::NotNet }); // the module itself, called

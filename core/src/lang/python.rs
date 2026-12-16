@@ -19,11 +19,11 @@ pub const SEEDS: &[&str] = &[
     r"^http\.client\.HTTPS?Connection(\.(request|putrequest|connect))?$",
     r"^urllib\.request\.(urlopen|urlretrieve|Request|build_opener\.open|OpenerDirector\.open)$",
     r"^(smtplib\.(SMTP|SMTP_SSL|LMTP)|ftplib\.FTP(_TLS)?|poplib\.POP3(_SSL)?|imaplib\.IMAP4(_SSL)?|telnetlib\.Telnet|xmlrpc\.client\.ServerProxy|nntplib\.NNTP)(\..+)?$",
-    r"^asyncio\.(open_connection|open_unix_connection|.*\.(create_connection|create_unix_connection|create_datagram_endpoint))$",
+    r"^asyncio\.(open_connection|open_unix_connection|.*\.(create_connection|create_unix_connection|create_datagram_endpoint|sock_connect))$",
 ];
 
 pub const SEED_TOKENS: &[&str] = &["socket", "http.client", "urllib", "smtplib", "ftplib", "poplib", "imaplib", "telnetlib",
-                                   "xmlrpc", "nntplib", "open_connection", "create_connection"];
+                                   "xmlrpc", "nntplib", "open_connection", "create_connection", "sock_connect"];
 
 pub const ENV_TOKENS: &[&str] = &["environ", "getenv", "BaseSettings"];
 

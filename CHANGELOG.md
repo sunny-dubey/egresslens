@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **requests, aiohttp and boto3 are found in real projects.** Their installed source reaches the network through layers the summary didn't follow, so `requests.get(url)` and `aiohttp.ClientSession().get(url)` went unreported: urllib3 sends through methods it inherits from `http.client` (`super().putrequest()`), through a connection typed by a `Protocol`, and requests calls `urlopen` on the pool urllib3 hands back; aiohttp's request runs a nested function passed on as a value, and opens sockets with `loop.sock_connect` (now a built-in seed). The test fixture's packages now have these real shapes.
+
 ## 0.3.1
 
 - The Marketplace and Extensions view now show the overview screenshot and badges in the README.

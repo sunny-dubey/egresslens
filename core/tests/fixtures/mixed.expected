@@ -40,6 +40,9 @@ py/billing.py:73 httpx [call] via package
 py/billing.py:77 address decided at runtime in billing.py [call] via built-in network call
 py/billing.py:82 acmerpc [call] via package
 py/billing.py:9 env STRIPE_API_KEY via settings field
+py/feeds.py:11 archive.acme-news.io [call] via URL argument
+py/feeds.py:6 aiohttp [client setup] via package
+py/feeds.py:7 feeds.acme-news.io [call] via URL argument
 web/api.ts:10 @aws-sdk/client-s3 [client setup] via package
 web/api.ts:10 env VITE_REGION via import.meta.env
 web/api.ts:11 @aws-sdk/client-s3 [call] via package
