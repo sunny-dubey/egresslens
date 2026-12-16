@@ -29,3 +29,19 @@ fn non_ascii_text_around_urls() {
         assert!(out.contains(host), "{host} not found in:\n{out}");
     }
 }
+
+/// Deeply nested code (generated data tables, long builder chains) once overflowed the stack and aborted the
+/// whole scan: the syntax tree is walked without recursion.
+#[test]
+fn deeply_nested_code() {
+    let dir = std::env::temp_dir().join(format!("egresslens-deep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let depth = 100_000;
+    let nested = format!("{}1{}", "[\n".repeat(depth), "\n]".repeat(depth));
+    std::fs::write(dir.join("deep.py"), format!("import os\n\nKEY = os.environ[\"DEEP_KEY\"]\nTABLE = {nested}\n")).unwrap();
+    let (ok, out) = scan(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ok, "the scan must finish");
+    assert!(out.contains("DEEP_KEY"), "DEEP_KEY not found in:\n{out}");
+}

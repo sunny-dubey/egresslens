@@ -113,6 +113,18 @@ struct X<'a> {
     go_ret: HashMap<String, String>,
 }
 
+/// What `visit` does once `enter` has handled a node.
+enum After {
+    /// the node is fully handled: don't walk its children
+    Skip,
+    /// walk its children
+    Children,
+    /// walk its children inside the scope `enter` pushed, then pop it
+    PopScope,
+    /// walk its children, then bind the declaration
+    BindDecl,
+}
+
 fn rx(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pat).unwrap())
 }
@@ -414,7 +426,8 @@ impl<'a> X<'a> {
         self.stack[idx].cfgs.insert(key.to_string(), cfg);
     }
 
-    fn visit(&mut self, n: Node) {
+    /// What one node does on the way down; the return value says whether to walk its children and what to do after them.
+    fn enter(&mut self, n: Node) -> After {
         let k = n.kind();
         let lang = self.lang;
         if lang.import_kinds().contains(&k) {
@@ -428,7 +441,7 @@ impl<'a> X<'a> {
                     self.stack[i].bindings.insert(l, b);
                 }
             }
-            return;
+            return After::Skip;
         }
         if lang == Lang::Go && k == "type_spec" {
             self.go_struct(n);
@@ -451,21 +464,17 @@ impl<'a> X<'a> {
                     let bases = self.bases(n);
                     self.f.defs.push(Def { qual: self.func_name(), name: name.clone(), class: Some(name.clone()), line: n.start_position().row + 1, bases });
                 }
-                self.visit_children(n);
-                self.stack.pop();
-                return;
+                return After::PopScope;
             }
         }
         if let Some((_, nf, tf)) = lang.param_kinds().iter().find(|(pk, _, _)| *pk == k) {
             self.bind_param(n, nf, tf);
             if k != "public_field_definition" {
-                return;
+                return After::Skip;
             }
         }
         if lang.decl_kinds().contains(&k) {
-            self.visit_children(n);
-            self.bind_decl(n);
-            return;
+            return After::BindDecl;
         }
         if lang.call_kinds().contains(&k) {
             self.call(n);
@@ -478,10 +487,8 @@ impl<'a> X<'a> {
                     self.f.urls.push((f, h, n.start_position().row + 1));
                 }
             }
-            if k == "template_string" {
-                self.visit_children(n); // `${process.env.API_BASE}/rates` and calls inside substitutions
-            }
-            return;
+            // `${process.env.API_BASE}/rates` and calls inside substitutions
+            return if k == "template_string" { After::Children } else { After::Skip };
         } else if lang.is_js() && (k == "member_expression" || k == "subscript_expression") {
             static ENV: OnceLock<Regex> = OnceLock::new();
             let t = self.text(n);
@@ -494,7 +501,7 @@ impl<'a> X<'a> {
                             && matches!(p.child_by_field_name("operator").map(|o| self.text(o)), Some("??") | Some("||"))
                     }).unwrap_or(false);
                     self.f.env.push(EnvRead { name, line: n.start_position().row + 1, function: self.func_name(), via: via.into(), default });
-                    return;
+                    return After::Skip;
                 }
             }
         } else if lang == Lang::Python && k == "subscript" {
@@ -507,14 +514,40 @@ impl<'a> X<'a> {
                 }
             }
         }
-        self.visit_children(n);
+        After::Children
     }
 
-    fn visit_children(&mut self, n: Node) {
-        let mut cur = n.walk();
-        let kids: Vec<Node> = n.children(&mut cur).collect();
-        for c in kids {
-            self.visit(c);
+    /// Depth-first, children in source order, without recursion: a deeply nested (often generated) file
+    /// can't overflow the thread's stack. Same order as the recursive walk: a node's "after" step is pushed
+    /// below its children, which are pushed last-first.
+    fn visit(&mut self, root: Node) {
+        enum Work<'t> {
+            Enter(Node<'t>),
+            PopScope,
+            BindDecl(Node<'t>),
+        }
+        let mut work = vec![Work::Enter(root)];
+        while let Some(w) = work.pop() {
+            let n = match w {
+                Work::Enter(n) => n,
+                Work::PopScope => {
+                    self.stack.pop();
+                    continue;
+                }
+                Work::BindDecl(n) => {
+                    self.bind_decl(n);
+                    continue;
+                }
+            };
+            match self.enter(n) {
+                After::Skip => continue,
+                After::Children => {}
+                After::PopScope => work.push(Work::PopScope),
+                After::BindDecl => work.push(Work::BindDecl(n)),
+            }
+            let mut cur = n.walk();
+            let kids: Vec<Node> = n.children(&mut cur).collect();
+            work.extend(kids.into_iter().rev().map(Work::Enter));
         }
     }
 
@@ -872,4 +905,119 @@ pub fn extract(path: &str, lang: Lang, src: &[u8], parser: &mut Parser) -> FileF
     let mut seen = std::collections::HashSet::new();
     f.env.retain(|e| seen.insert((e.name.clone(), e.line)));
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(path: &str, src: &str) -> FileFacts {
+        let lang = Lang::from_path(path).unwrap();
+        let mut p = Parser::new();
+        p.set_language(&lang.grammar()).unwrap();
+        extract(path, lang, src.as_bytes(), &mut p)
+    }
+
+    /// Each call as "line func spec:path @host", resolved as far as syntax allows.
+    fn calls(f: &FileFacts) -> Vec<String> {
+        f.calls.iter().map(|c| {
+            let host = c.url_host.as_deref().map(|h| format!(" @{h}")).unwrap_or_default();
+            format!("{} {} {}:{}{host}", c.line, c.func, c.spec.as_deref().unwrap_or("-"), c.path)
+        }).collect()
+    }
+
+    #[test]
+    fn python_calls_resolve_through_imports_and_attributes() {
+        let f = facts("a.py", r#"import requests as r
+from httpx import AsyncClient
+
+
+def first():
+    r.get("https://api.one.io/v1")
+
+
+class Repo:
+    def __init__(self):
+        self.http = AsyncClient()
+
+    async def save(self):
+        await self.http.post("https://api.two.io/save")
+
+
+r.post("https://api.three.io")
+"#);
+        assert_eq!(calls(&f), [
+            "6 first requests:get @api.one.io",
+            "11 Repo.__init__ httpx:AsyncClient",           // `import x as y` and `from x import Y`
+            "14 Repo.save httpx:AsyncClient.post @api.two.io", // self.http bound in __init__
+            "17 <module> requests:post @api.three.io",      // the class scope was left again
+        ]);
+        let defs: Vec<_> = f.defs.iter().map(|d| (d.qual.as_str(), d.line)).collect();
+        assert_eq!(defs, [("first", 5), ("Repo", 9), ("Repo.__init__", 10), ("Repo.save", 13)]);
+        assert_eq!(f.imports, ["httpx", "requests"]);
+    }
+
+    #[test]
+    fn python_docstring_urls_are_documentation() {
+        let f = facts("a.py", "def f():\n    \"\"\"See https://docs.example.org/x\"\"\"\n    return \"https://api.one.io\"\n");
+        assert_eq!(f.urls, [("f".to_string(), "api.one.io".to_string(), 3)]);
+    }
+
+    #[test]
+    fn python_environment_reads() {
+        let f = facts("a.py", r#"import os
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    db_url: str
+    debug: bool = False
+    _private: int = 0
+
+
+key = os.environ["API_KEY"]
+level = os.getenv("LEVEL", "info")
+"#);
+        let env: Vec<_> = f.env.iter().map(|e| (e.name.as_str(), e.line, e.via.as_str(), e.default)).collect();
+        assert_eq!(env, [
+            ("DB_URL", 6, "settings field", false),
+            ("DEBUG", 7, "settings field", true),
+            ("API_KEY", 11, "os.environ", false),
+            ("LEVEL", 12, "os.getenv", true),
+        ]);
+    }
+
+    #[test]
+    fn go_calls_resolve_through_aliases_bindings_and_fields() {
+        let f = facts("b.go", r#"package b
+
+import (
+	"net/http"
+	"os"
+	nh "net/http"
+)
+
+type Client struct {
+	hc *http.Client
+}
+
+func (c *Client) Send(req *http.Request) {
+	c.hc.Do(req)
+}
+
+func run() {
+	cl := &http.Client{}
+	cl.Get("https://api.four.io/x")
+	nh.Get(os.Getenv("TARGET"))
+}
+"#);
+        assert_eq!(calls(&f), [
+            "14 Client.Send net/http:Client.Do",           // receiver field declared in the struct
+            "19 run net/http:Client.Get @api.four.io",     // bound by `:=`
+            "20 run net/http:Get",                         // import alias
+        ]);
+        assert_eq!(f.fields["Client"]["hc"], ("net/http".to_string(), "Client".to_string()));
+        let env: Vec<_> = f.env.iter().map(|e| (e.name.as_str(), e.function.as_str(), e.via.as_str())).collect();
+        assert_eq!(env, [("TARGET", "run", "os.Getenv")]);
+    }
 }
