@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+- **Installing dependencies rescans when it's done.** "Install dependencies" still only types the command into a terminal for you to run; once it finishes successfully, EgressLens now rescans by itself, and if it fails it says so with the exit code. The message names the command and says to press Enter in the terminal. Needs the terminal's shell integration (on by default for bash, zsh, fish and PowerShell); without it, the Rescan button works as before.
+- Fixed: when a scan was restarted (the Python environment arriving a moment after the folder opened, or a setting changing), the replaced scan's exit marked the new one as finished, so the overview showed nothing while it was still scanning. A replaced scan's leftover output is also ignored now.
+- **Results appear right away when package downloads are on.** With `egresslens.fetchPackages`, the overview used to stay empty until every package not installed had been downloaded and read, which took minutes on a large project. Now the results from the installed packages show within seconds, the Getting started checklist says which packages are being downloaded, and the results update when the downloads finish. The final results are the same as before.
 - Fixed: in a Go repository with several `go.mod` files requiring one module at different versions, which version was read depended on the order the folders were listed in, so two machines could disagree. The highest version is now used. Versions are also compared as versions (v1.10.0 is after v1.9.0) when picking a dependency's newest cached version, and lines inside a `replace (…)` block are no longer read as requirements.
+
+## 0.4.1
+
+- **Published to the VS Code Marketplace.** The publisher ID is now `SunnyDubey` (the ID `sunny-dubey` was taken there), so the extension is `SunnyDubey.egresslens` on both the VS Code Marketplace and Open VSX. Earlier versions on Open VSX under `sunny-dubey` won't update to this one; uninstall them and install `SunnyDubey.egresslens`.
+- **A monorepo's own packages are no longer "not checked".** In a JavaScript or TypeScript monorepo, packages listed in `pnpm-workspace.yaml`, the root `package.json`'s `workspaces` or `lerna.json` are the project's own code, as is a package importing its own name. On n8n the "not checked" list drops from 465 to 391 packages, and next.js, supabase-js, axios and consul's UI no longer list themselves. Scans are also faster: imports of the project's own packages no longer make a file worth parsing.
+- Fixed: the global `fetch` handed on without being called (`const send = options.fetch ?? fetch`) was only found when the file also happened to import something else that needed parsing.
 
 ## 0.4.0
 

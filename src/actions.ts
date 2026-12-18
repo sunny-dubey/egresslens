@@ -63,10 +63,39 @@ export async function installDependencies(root: string, model: Model): Promise<v
 		return;
 	}
 	const term = vscode.window.createTerminal({ name: 'EgressLens: install', cwd: root });
+	rescanWhenDone(term);
 	term.show();
 	term.sendText(pick.command, false);
-	vscode.window.showInformationMessage('EgressLens typed the install command into the terminal. Press Enter to run it, then rescan.', 'Rescan')
+	vscode.window.showInformationMessage(
+		`EgressLens typed "${pick.command}" into the terminal. Press Enter there to run it. `
+		+ 'When it finishes, EgressLens rescans; if it doesn\'t, click Rescan.', 'Rescan')
 		.then(a => a && vscode.commands.executeCommand('egresslens.scan'));
+}
+
+/**
+ * Rescan once the first command run in this terminal ends: right away if it succeeded, after asking if it failed.
+ * This needs VS Code's shell integration to report the command's end; where the shell doesn't support it, nothing
+ * happens and the Rescan button in the message is the way.
+ */
+function rescanWhenDone(term: vscode.Terminal): void {
+	const subs: vscode.Disposable[] = [];
+	const done = () => subs.forEach(s => s.dispose());
+	subs.push(
+		vscode.window.onDidEndTerminalShellExecution(e => {
+			if (e.terminal !== term) {
+				return;
+			}
+			done();
+			if (e.exitCode === 0) {
+				vscode.commands.executeCommand('egresslens.scan');
+			} else {
+				const how = e.exitCode === undefined ? 'ended' : `failed (exit code ${e.exitCode})`;
+				vscode.window.showWarningMessage(`EgressLens: the install command ${how}. Check the terminal, then rescan.`, 'Rescan')
+					.then(a => a && vscode.commands.executeCommand('egresslens.scan'));
+			}
+		}),
+		vscode.window.onDidCloseTerminal(t => t === term && done()),
+	);
 }
 
 const FETCH_CONSENT = 'egresslens.fetchConsent';

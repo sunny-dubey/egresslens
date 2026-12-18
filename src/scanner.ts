@@ -85,6 +85,8 @@ export class Scanner {
 			if (extra.length === 0) {
 				this.running = proc;
 			}
+			// a whole-project scan that a newer one replaced: its leftover output and its exit belong to no one
+			const replaced = () => extra.length === 0 && this.running !== proc;
 			let pending = false;
 			const refresh = () => {
 				if (!pending) {
@@ -93,6 +95,9 @@ export class Scanner {
 				}
 			};
 			readline.createInterface({ input: proc.stdout! }).on('line', line => {
+				if (replaced()) {
+					return;
+				}
 				let msg: (FileResult & { type: string }) | { type: 'done'; files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] };
 				try {
 					msg = JSON.parse(line);
@@ -119,8 +124,14 @@ export class Scanner {
 				vscode.window.showErrorMessage(`EgressLens couldn't start its scanner: ${err.message}`);
 			});
 			proc.on('close', () => {
+				if (replaced()) {
+					this.log.appendLine(`scan stopped after ${Date.now() - started} ms: a newer scan replaced it`);
+					resolve();
+					return;
+				}
 				if (extra.length === 0) {
 					this.model.scanning = false;
+					this.model.downloading = false;
 					this.running = undefined;
 				}
 				this.log.appendLine(`scan finished in ${Date.now() - started} ms`);

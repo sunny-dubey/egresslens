@@ -474,6 +474,9 @@ pub struct Resolver {
     pub env: Env,
     pub fetcher: Option<Fetcher>,
     cache: Option<PathBuf>,
+    /// save new summaries to the machine-wide cache. Off for a preview pass that can't download packages yet: its
+    /// summaries may lack a dependency that the download would find, and must not stand in for the full answer later.
+    pub save_summaries: bool,
     summaries: HashMap<String, Option<(Located, Arc<Summary>)>>,
     located: HashMap<(String, PathBuf), Option<Located>>,
     in_progress: HashSet<String>,
@@ -484,7 +487,7 @@ pub struct Resolver {
 
 impl Resolver {
     pub fn new(env: Env, fetcher: Option<Fetcher>) -> Resolver {
-        Resolver { env, fetcher, cache: cache_root().map(|c| c.join("summaries")), summaries: HashMap::new(),
+        Resolver { env, fetcher, cache: cache_root().map(|c| c.join("summaries")), save_summaries: true, summaries: HashMap::new(),
             located: HashMap::new(), in_progress: HashSet::new(), depth: 0, scanned: 0 }
     }
 
@@ -591,7 +594,7 @@ impl Resolver {
         });
         self.depth -= 1;
         self.in_progress.remove(&key);
-        if let Some(p) = &disk {
+        if let Some(p) = disk.as_ref().filter(|_| self.save_summaries) {
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }

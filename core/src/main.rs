@@ -5,6 +5,10 @@
 //!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...], "python_site":[...]}
 //!   {"type":"done", "languages":[{"name","files"}...], ...stats}
 //!
+//! With --fetch, file and deps lines come twice: first from the installed packages only (that deps line says
+//! "downloading": true), then after downloading. The second time only changed files are sent; a file line
+//! replaces the earlier one for its path, and one with no calls and no env means the file has nothing now.
+//!
 //! No list of services: a call is network if it reaches one of the language's built-in outbound
 //! network functions, directly or through the package code it calls (graph.rs, deps.rs).
 //!
@@ -35,7 +39,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c14";
+const CACHE_VERSION: &str = "c15";
 /// A file whose mtime is this close to the moment it was read may have changed again within the same
 /// timestamp tick (coarse clocks: FAT, HFS+, some network drives), so size and mtime can't vouch for it.
 const RACY_NANOS: u128 = 2_000_000_000;
@@ -169,7 +173,91 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
             }
         }
     }
-    Project { local_roots, go_modules, local_names }
+    let (js_workspace, js_packages) = js_packages(root);
+    Project { local_roots, go_modules, local_names, js_workspace, js_packages }
+}
+
+/// The project's npm packages: the names of its workspace packages, and every package.json's (folder, name).
+fn js_packages(root: &Path) -> (HashSet<String>, Vec<(String, String)>) {
+    let mut packages = vec![];
+    let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(8)).sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false) && SKIP_DIRS.contains(&e.file_name().to_str().unwrap_or(""))))
+        .build();
+    for e in walker.flatten() {
+        if e.file_name() != "package.json" {
+            continue;
+        }
+        let Some(name) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["name"].as_str().map(|s| s.to_string())).filter(|n| !n.is_empty()) else { continue };
+        let dir = e.path().parent().and_then(|d| d.strip_prefix(root).ok()).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        packages.push((dir, name));
+    }
+    let globs = workspace_globs(root);
+    let mut workspace = HashSet::new();
+    for (dir, name) in &packages {
+        let included = globs.iter().filter(|g| !g.starts_with('!')).any(|g| glob_match(g, dir));
+        let excluded = globs.iter().filter_map(|g| g.strip_prefix('!')).any(|g| glob_match(g, dir));
+        if included && !excluded {
+            workspace.insert(name.clone());
+        }
+    }
+    (workspace, packages)
+}
+
+/// Workspace folder globs, from pnpm-workspace.yaml, the root package.json's `workspaces` and lerna.json.
+fn workspace_globs(root: &Path) -> Vec<String> {
+    let mut globs = vec![];
+    let json = |name: &str| std::fs::read(root.join(name)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let strings = |v: &serde_json::Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>());
+    if let Some(pkg) = json("package.json") {
+        // "workspaces": ["packages/*"], or (yarn) {"packages": ["packages/*"]}
+        globs.extend(strings(&pkg["workspaces"]).or_else(|| strings(&pkg["workspaces"]["packages"])).unwrap_or_default());
+    }
+    if let Some(lerna) = json("lerna.json") {
+        globs.extend(strings(&lerna["packages"]).unwrap_or_default());
+    }
+    // pnpm-workspace.yaml: the list under `packages:` (only that key is read, so no YAML parser is needed)
+    if let Ok(text) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+        let mut inside = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !line.starts_with([' ', '\t', '-']) && !trimmed.is_empty() && !trimmed.starts_with('#') {
+                inside = trimmed == "packages:";
+                continue;
+            }
+            if let (true, Some(item)) = (inside, trimmed.strip_prefix('-')) {
+                let item = item.split(" #").next().unwrap_or("").trim().trim_matches(['\'', '"']);
+                if !item.is_empty() {
+                    globs.push(item.to_string());
+                }
+            }
+        }
+    }
+    globs.iter().map(|g| g.trim_start_matches("./").trim_end_matches('/').to_string()).collect()
+}
+
+/// A workspace glob against a folder path (both relative to the root, `/`-separated): `*` stands for any part of one
+/// folder name, `**` for any number of folders.
+fn glob_match(glob: &str, path: &str) -> bool {
+    fn seg(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => seg(&p[1..], s) || (!s.is_empty() && seg(p, &s[1..])),
+            (Some(a), Some(b)) if a == b => seg(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    fn parts(g: &[&str], p: &[&str]) -> bool {
+        match (g.first(), p.first()) {
+            (None, None) => true,
+            (Some(&"**"), _) => parts(&g[1..], p) || (!p.is_empty() && parts(g, &p[1..])),
+            (Some(a), Some(b)) => seg(a.as_bytes(), b.as_bytes()) && parts(&g[1..], &p[1..]),
+            _ => false,
+        }
+    }
+    let g: Vec<&str> = glob.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let p: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    parts(&g, &p)
 }
 
 /// Phase 1: imports without parsing.
@@ -307,118 +395,165 @@ fn main() {
         (rel.clone(), *lang, Some(e), Some(src))
     }).collect();
 
-    // ---------------------------------------------------------------- phase 2: packages
-    let t_deps = Instant::now();
-    let env = deps::Env::discover(&root, o.python_site.clone());
+    // Phases 2 and 3 run once, or twice when downloading is on: downloads can take minutes, so a first pass with
+    // only the installed packages shows results right away, and the full pass then re-sends what it changes.
+    // The full pass starts from nothing, so its answers are exactly those of a single pass.
     let fetcher = if o.fetch { deps::cache_root().map(|c| fetch::Fetcher::new(&root, &c)) } else { None };
-    let mut resolver = deps::Resolver::new(env, fetcher);
-    let mut pkg_state: HashMap<PkgKey, (bool, bool)> = HashMap::new(); // (reaches the network, installed)
-    for (rel, lang, e, _) in &entries {
-        let Some(e) = e else { continue };
-        let from = dir_of(rel);
-        for spec in &e.imports {
-            if graph::is_stdlib(*lang, spec) || project.is_own(*lang, spec) {
-                continue;
-            }
-            let key = pkg_key(*lang, spec, &from);
-            if pkg_state.contains_key(&key) {
-                continue;
-            }
-            let st = match resolver.summary(*lang, spec, &from) {
-                Some((_, s)) => (s.network || !s.reexports.is_empty(), true),
-                None => (false, resolver.locate(*lang, spec, &from).is_some()),
-            };
-            pkg_state.insert(key, st);
-        }
+    let mut passes: Vec<Option<fetch::Fetcher>> = vec![fetcher];
+    if passes[0].is_some() {
+        passes.insert(0, None);
     }
-    // Go: which database the project's database/sql calls reach, from the drivers it imports (usually blank: _ "github.com/lib/pq")
-    let mut sql = classify::SqlDrivers::default();
-    let mut go_pkgs: Vec<&PkgKey> = pkg_state.keys().filter(|k| k.0 == Lang::Go).collect();
-    go_pkgs.sort();
-    for (lang, spec, _) in go_pkgs {
-        if let Some((loc, s)) = resolver.summary(*lang, spec, &root) {
-            if !s.sql_drivers.is_empty() {
-                if std::env::var_os("EGRESSLENS_TRACE").is_some() {
-                    eprintln!("trace: {} registers sql drivers {:?}; network: {}, via {:?}", loc.name, s.sql_drivers, s.network, s.via);
-                }
-                sql.found = true;
-                // a driver of its own (lib/pq dials the server), not a mock or wrapper that only calls database/sql
-                if s.via.iter().any(|v| v != "database/sql") && !sql.network.iter().any(|(l, _)| l.name == loc.name) {
-                    sql.network.push((loc, s));
-                }
-            }
-        }
-    }
-    sql.network.sort_by(|a, b| a.0.name.cmp(&b.0.name));
-    let deps_ms = t_deps.elapsed().as_millis() as u64;
-
-    // ---------------------------------------------------------------- phase 3: parse + classify
-    let needs_parse = |rel: &str, lang: Lang, e: &CacheEntry| -> bool {
-        if no_prefilter || e.seedy {
-            return true;
-        }
-        let from = dir_of(rel);
-        e.imports.iter().any(|spec| {
-            if graph::is_stdlib(lang, spec) || project.is_own(lang, spec) {
-                return false;
-            }
-            // network packages, and uninstalled ones (so their calls can be counted as unchecked)
-            pkg_state.get(&pkg_key(lang, spec, &from)).map(|(net, installed)| *net || !*installed).unwrap_or(false)
-        })
-    };
-    let parsed = AtomicUsize::new(0);
-    let prefiltered = AtomicUsize::new(0);
-    let facts: Vec<(String, Lang, CacheEntry)> = entries.into_par_iter().filter_map(|(rel, lang, e, src)| {
-        let mut e = e?;
-        if !needs_parse(&rel, lang, &e) {
-            prefiltered.fetch_add(1, Ordering::Relaxed);
-            return Some((rel, lang, e));
-        }
-        if e.facts.is_none() {
-            let src = match src { Some(s) => s, None => std::fs::read(root.join(&rel)).ok()? };
-            parsed.fetch_add(1, Ordering::Relaxed);
-            e.facts = Some(parse(&rel, lang, &src));
-        }
-        Some((rel, lang, e))
-    }).collect();
-
+    let n_passes = passes.len();
     let stdout = std::io::stdout();
     let mut w = std::io::BufWriter::new(stdout.lock());
-    let mut unchecked: HashMap<(String, &'static str), usize> = HashMap::new();
-    let mut used = HashMap::new();
-    {
-        let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
-        for (_, _, e) in &facts {
-            let Some(f) = &e.facts else { continue };
-            let r: FileResult = classify::classify(f, &mut ctx);
-            if r.calls.is_empty() && r.env.is_empty() {
-                continue;
+    // what the last pass sent for each file, so a later pass sends only what changed
+    let mut sent: HashMap<String, String> = HashMap::new();
+    let parsed = AtomicUsize::new(0);
+    let prefiltered = AtomicUsize::new(0);
+    let mut deps_ms = 0;
+    let mut deps_scanned = 0;
+    let mut n_packages = 0;
+    let mut n_unchecked = 0;
+    let mut entries = entries;
+    let mut facts: Vec<(String, Lang, CacheEntry)> = vec![];
+    for (pass, fetcher) in passes.into_iter().enumerate() {
+        let preview = pass + 1 < n_passes;
+        // ---------------------------------------------------------------- phase 2: packages
+        let t_deps = Instant::now();
+        let env = deps::Env::discover(&root, o.python_site.clone());
+        let mut resolver = deps::Resolver::new(env, fetcher);
+        resolver.save_summaries = !preview;
+        let mut pkg_state: HashMap<PkgKey, (bool, bool)> = HashMap::new(); // (reaches the network, installed)
+        for (rel, lang, e, _) in &entries {
+            let Some(e) = e else { continue };
+            let from = dir_of(rel);
+            for spec in &e.imports {
+                if graph::is_stdlib(*lang, spec) || project.is_own(*lang, spec, rel) {
+                    continue;
+                }
+                let key = pkg_key(*lang, spec, &from);
+                if pkg_state.contains_key(&key) {
+                    continue;
+                }
+                let st = match resolver.summary(*lang, spec, &from) {
+                    Some((_, s)) => (s.network || !s.reexports.is_empty(), true),
+                    None => (false, resolver.locate(*lang, spec, &from).is_some()),
+                };
+                pkg_state.insert(key, st);
             }
-            let mut v = serde_json::to_value(&r).unwrap();
-            v["type"] = "file".into();
-            let _ = writeln!(w, "{v}");
-            let _ = w.flush();
+        }
+        // Go: which database the project's database/sql calls reach, from the drivers it imports (usually blank: _ "github.com/lib/pq")
+        let mut sql = classify::SqlDrivers::default();
+        let mut go_pkgs: Vec<&PkgKey> = pkg_state.keys().filter(|k| k.0 == Lang::Go).collect();
+        go_pkgs.sort();
+        for (lang, spec, _) in go_pkgs {
+            if let Some((loc, s)) = resolver.summary(*lang, spec, &root) {
+                if !s.sql_drivers.is_empty() {
+                    if std::env::var_os("EGRESSLENS_TRACE").is_some() {
+                        eprintln!("trace: {} registers sql drivers {:?}; network: {}, via {:?}", loc.name, s.sql_drivers, s.network, s.via);
+                    }
+                    sql.found = true;
+                    // a driver of its own (lib/pq dials the server), not a mock or wrapper that only calls database/sql
+                    if s.via.iter().any(|v| v != "database/sql") && !sql.network.iter().any(|(l, _)| l.name == loc.name) {
+                        sql.network.push((loc, s));
+                    }
+                }
+            }
+        }
+        sql.network.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        deps_ms += t_deps.elapsed().as_millis() as u64;
+
+        // ---------------------------------------------------------------- phase 3: parse + classify
+        let needs_parse = |rel: &str, lang: Lang, e: &CacheEntry| -> bool {
+            if no_prefilter || e.seedy {
+                return true;
+            }
+            let from = dir_of(rel);
+            e.imports.iter().any(|spec| {
+                if graph::is_stdlib(lang, spec) || project.is_own(lang, spec, rel) {
+                    return false;
+                }
+                // network packages, and uninstalled ones (so their calls can be counted as unchecked)
+                pkg_state.get(&pkg_key(lang, spec, &from)).map(|(net, installed)| *net || !*installed).unwrap_or(false)
+            })
+        };
+        // the last pass counts what was skipped; parsing is counted once, whichever pass does it
+        prefiltered.store(0, Ordering::Relaxed);
+        facts = entries.into_par_iter().filter_map(|(rel, lang, e, src)| {
+            let mut e = e?;
+            if !needs_parse(&rel, lang, &e) {
+                prefiltered.fetch_add(1, Ordering::Relaxed);
+                return Some((rel, lang, e));
+            }
+            if e.facts.is_none() {
+                let src = match src { Some(s) => s, None => std::fs::read(root.join(&rel)).ok()? };
+                parsed.fetch_add(1, Ordering::Relaxed);
+                e.facts = Some(parse(&rel, lang, &src));
+            }
+            Some((rel, lang, e))
+        }).collect();
+
+        let mut unchecked: HashMap<(String, &'static str), usize> = HashMap::new();
+        let mut used = HashMap::new();
+        let mut now_sent: HashMap<String, String> = HashMap::new();
+        {
+            let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
+            for (rel, _, e) in &facts {
+                let Some(f) = &e.facts else { continue };
+                let r: FileResult = classify::classify(f, &mut ctx);
+                if r.calls.is_empty() && r.env.is_empty() {
+                    continue;
+                }
+                let mut v = serde_json::to_value(&r).unwrap();
+                v["type"] = "file".into();
+                let line = v.to_string();
+                if sent.get(rel) != Some(&line) {
+                    let _ = writeln!(w, "{line}");
+                    let _ = w.flush();
+                }
+                now_sent.insert(rel.clone(), line);
+            }
+        }
+        // a file the earlier pass reported that now has nothing: an empty result, in path order
+        let mut emptied: Vec<&String> = sent.keys().filter(|k| !now_sent.contains_key(*k)).collect();
+        emptied.sort();
+        for rel in emptied {
+            let lang = facts.iter().find(|(r, _, _)| r == rel).and_then(|(_, _, e)| e.facts.as_ref()).map(|f| f.lang.as_str()).unwrap_or("");
+            let _ = writeln!(w, "{}", serde_json::json!({"type": "file", "path": rel, "lang": lang, "calls": [], "env": []}));
+        }
+        sent = now_sent;
+        let mut packages: Vec<serde_json::Value> = used.values().map(|(loc, s, calls)| serde_json::json!({
+            "name": loc.name, "ecosystem": loc.ecosystem, "version": loc.meta.version, "summary": loc.meta.summary,
+            "homepage": loc.meta.homepage, "hosts": s.hosts, "via": s.via, "calls": calls,
+            "requires": loc.meta.requires.iter().map(|r| match loc.ecosystem {
+                "pypi" => crate::deps::norm_dist(r), "go" => crate::deps::go_short(r), _ => r.clone() }).collect::<Vec<_>>(), "keywords": loc.meta.keywords,
+        })).collect();
+        // same input, same output: ties broken by name, never by hash order
+        packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
+        n_packages = packages.len();
+        let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
+        unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        n_unchecked = unchecked.len();
+        deps_scanned += resolver.scanned;
+        let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+        let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
+            .into_iter().filter(|m| root.join(m).is_file()).collect();
+        let mut deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
+            "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
+            // where Python packages were read from, so the extension can say which environment it used
+            "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
+        if preview {
+            // the packages not checked yet are being downloaded now; a later deps message replaces this one
+            deps_msg["downloading"] = true.into();
+        }
+        let _ = writeln!(w, "{deps_msg}");
+        let _ = w.flush();
+        if preview {
+            entries = std::mem::take(&mut facts).into_iter().map(|(rel, lang, e)| (rel, lang, Some(e), None)).collect();
+        } else {
+            entries = vec![];
         }
     }
-    let mut packages: Vec<serde_json::Value> = used.values().map(|(loc, s, calls)| serde_json::json!({
-        "name": loc.name, "ecosystem": loc.ecosystem, "version": loc.meta.version, "summary": loc.meta.summary,
-        "homepage": loc.meta.homepage, "hosts": s.hosts, "via": s.via, "calls": calls,
-        "requires": loc.meta.requires.iter().map(|r| match loc.ecosystem {
-            "pypi" => crate::deps::norm_dist(r), "go" => crate::deps::go_short(r), _ => r.clone() }).collect::<Vec<_>>(), "keywords": loc.meta.keywords,
-    })).collect();
-    // same input, same output: ties broken by name, never by hash order
-    packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
-    let n_packages = packages.len();
-    let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
-    unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
-    let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
-        .into_iter().filter(|m| root.join(m).is_file()).collect();
-    let deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
-        "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
-        // where Python packages were read from, so the extension can say which environment it used
-        "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
-    let _ = writeln!(w, "{deps_msg}");
 
     if let Some(p) = &o.cache {
         let mut files_map: HashMap<String, CacheEntry> = facts.into_iter().map(|(rel, _, e)| (rel, e)).collect();
@@ -443,7 +578,7 @@ fn main() {
         "type": "done", "files": files.len(),
         "languages": langs.iter().map(|(name, n)| serde_json::json!({"name": name, "files": n})).collect::<Vec<_>>(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
         "cached": cached.into_inner(), "skipped_large": large.into_inner(), "ms": t0.elapsed().as_millis() as u64,
-        "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
+        "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": deps_scanned, "deps_unchecked": n_unchecked,
     });
     let _ = writeln!(w, "{done}");
 }
@@ -454,6 +589,29 @@ mod import_tests {
 
     /// Windows checkouts have CRLF line endings, and imports often carry a comment: neither may hide an import
     /// (the prefilter would then skip the file, and a blank-imported database driver would go unfound).
+    #[test]
+    fn workspace_globs_match_folders() {
+        assert!(glob_match("packages/*", "packages/cli"));
+        assert!(!glob_match("packages/*", "packages/@n8n/db"));
+        assert!(glob_match("packages/@n8n/*", "packages/@n8n/db"));
+        assert!(glob_match("packages/frontend/**", "packages/frontend/editor-ui"));
+        assert!(glob_match("packages/frontend/**", "packages/frontend/@n8n/design-system"));
+        assert!(glob_match("crates/*/js", "crates/napi/js"));
+        assert!(glob_match("packages/core-*", "packages/core-auth"));
+        assert!(!glob_match("apps/*", "packages/web"));
+    }
+
+    #[test]
+    fn pnpm_workspace_yaml_packages_only() {
+        let dir = std::env::temp_dir().join(format!("egresslens-pnpm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pnpm-workspace.yaml"), "hoist: true\npackages:\n  - packages/*\n  # a comment\n  - 'apps/*' # trailing\n  - \"!packages/private/**\"\n\ncatalog:\n  typescript: ~5.8.3\n").unwrap();
+        let globs = workspace_globs(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(globs, ["packages/*", "apps/*", "!packages/private/**"]);
+    }
+
     #[test]
     fn go_imports_with_crlf_and_comments() {
         let src = "package p\r\n\r\nimport (\r\n\t\"database/sql\"\r\n\t_ \"github.com/lib/pq\" // postgres\r\n\tpi \"github.com/stripe/stripe-go/v76/paymentintent\"\r\n)\r\nimport \"github.com/acme/one\" // single\r\n";

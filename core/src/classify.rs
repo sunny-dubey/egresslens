@@ -58,14 +58,27 @@ pub struct Project {
     /// every Python module and package name in the project, wherever it is: scripts that put their own folder on
     /// sys.path import siblings absolutely (`import common`)
     pub local_names: HashSet<String>,
+    /// npm packages of the monorepo's workspaces (pnpm-workspace.yaml, `workspaces`, lerna.json): the project's own code
+    pub js_workspace: HashSet<String>,
+    /// every package.json in the project: (its folder, relative to the root; its name). A package importing its own
+    /// name (`import x from 'axios'` inside axios) is importing itself.
+    pub js_packages: Vec<(String, String)>,
 }
 
 impl Project {
-    pub fn is_own(&self, lang: Lang, spec: &str) -> bool {
+    /// Is this import the project's own code? `file`: the importing file, relative to the root.
+    pub fn is_own(&self, lang: Lang, spec: &str, file: &str) -> bool {
         match lang {
             Lang::Python => spec.starts_with('.') || self.local_roots.contains(spec.split('.').next().unwrap_or("")),
             Lang::Go => self.go_modules.iter().any(|m| spec == m || spec.starts_with(&format!("{m}/"))),
-            _ => spec.starts_with('.') || spec.starts_with('/') || spec.starts_with("@/") || spec.starts_with("~/") || spec.starts_with('#'),
+            _ => {
+                if spec.starts_with('.') || spec.starts_with('/') || spec.starts_with("@/") || spec.starts_with("~/") || spec.starts_with('#') {
+                    return true;
+                }
+                let pkg = graph::package_of(lang, spec);
+                self.js_workspace.contains(&pkg) || self.js_packages.iter()
+                    .any(|(dir, name)| *name == pkg && (dir.is_empty() || file.starts_with(&format!("{dir}/"))))
+            }
         }
     }
 }
@@ -144,7 +157,7 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
     let from = ctx.root.join(&f.path).parent().map(|p| p.to_path_buf()).unwrap_or_else(|| ctx.root.to_path_buf());
     let fields = f.fields.clone();
     let project = ctx.project;
-    let is_own = |spec: &str| project.is_own(lang, spec);
+    let is_own = |spec: &str| project.is_own(lang, spec, &f.path);
     // hosts claimed by a call's own URL argument, per function
     let mut claimed: HashMap<&str, HashSet<&str>> = HashMap::new();
     for c in &f.calls {

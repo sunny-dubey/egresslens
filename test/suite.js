@@ -135,5 +135,18 @@ exports.run = async function () {
 	assert.strictEqual(api.fetchAllowed(), false, 'a committed fetchPackages: true is not consent');
 	await cfg.update('fetchPackages', undefined, vscode.ConfigurationTarget.Workspace);
 
+	// a scan replaced by a newer one (the Python environment arriving, a setting changing) doesn't end the newer one
+	const named = top().map(n => api.services.getTreeItem(n).label);
+	const first = vscode.commands.executeCommand('egresslens.scan');
+	let secondDone = false;
+	const second = vscode.commands.executeCommand('egresslens.scan').then(() => { secondDone = true; });
+	await first;
+	if (!secondDone) {
+		assert.ok(api.model.scanning, 'still scanning while the newer scan runs');
+	}
+	await second;
+	assert.ok(!api.model.scanning && api.model.stats, 'finished with its summary');
+	assert.deepStrictEqual(top().map(n => api.services.getTreeItem(n).label), named, 'the same results as one scan');
+
 	console.log('ALL EGRESSLENS INTEGRATION CHECKS PASSED');
 };

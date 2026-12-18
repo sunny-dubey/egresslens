@@ -81,7 +81,8 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 			if (this.model.filter) {
 				msg = `Filter "${this.model.filter}": ${this.groups().length} of ${all.length} shown. ` + msg;
 			}
-			this.view.message = (this.model.scanning ? 'Scanning… ' : '') + msg;
+			const progress = this.model.downloading ? 'Downloading package source to check the rest… ' : this.model.scanning ? 'Scanning… ' : '';
+			this.view.message = progress + msg;
 		}
 		this.view.description = this.model.stats ? `${this.model.stats.files} files · ${this.model.stats.ms} ms` : undefined;
 	}
