@@ -11,8 +11,6 @@ A VS Code extension that shows what a project talks to over the network (service
 
 It's static analysis: no language models, no built-in list of services, and the same code always gives the same result. It reads your code and the source of your installed packages. It never runs them, and it sends nothing about your project anywhere. The opt-in package download (`egresslens.fetchPackages`) only requests package names and versions from public registries.
 
-![EgressLens overview of a Python, Go and TypeScript app](media/screenshot-overview.png)
-
 ## Features
 
 - **Overview page**: every service, package and address the code reaches, which parts of the code use each one, and the files to read first.
