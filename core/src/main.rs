@@ -35,7 +35,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, UNIX_EPOCH};
 
 const MAX_BYTES: u64 = 2_000_000;
-const CACHE_VERSION: &str = "c14";
+const CACHE_VERSION: &str = "c15";
 /// A file whose mtime is this close to the moment it was read may have changed again within the same
 /// timestamp tick (coarse clocks: FAT, HFS+, some network drives), so size and mtime can't vouch for it.
 const RACY_NANOS: u128 = 2_000_000_000;
@@ -169,7 +169,91 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
             }
         }
     }
-    Project { local_roots, go_modules, local_names }
+    let (js_workspace, js_packages) = js_packages(root);
+    Project { local_roots, go_modules, local_names, js_workspace, js_packages }
+}
+
+/// The project's npm packages: the names of its workspace packages, and every package.json's (folder, name).
+fn js_packages(root: &Path) -> (HashSet<String>, Vec<(String, String)>) {
+    let mut packages = vec![];
+    let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(8)).sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false) && SKIP_DIRS.contains(&e.file_name().to_str().unwrap_or(""))))
+        .build();
+    for e in walker.flatten() {
+        if e.file_name() != "package.json" {
+            continue;
+        }
+        let Some(name) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["name"].as_str().map(|s| s.to_string())).filter(|n| !n.is_empty()) else { continue };
+        let dir = e.path().parent().and_then(|d| d.strip_prefix(root).ok()).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        packages.push((dir, name));
+    }
+    let globs = workspace_globs(root);
+    let mut workspace = HashSet::new();
+    for (dir, name) in &packages {
+        let included = globs.iter().filter(|g| !g.starts_with('!')).any(|g| glob_match(g, dir));
+        let excluded = globs.iter().filter_map(|g| g.strip_prefix('!')).any(|g| glob_match(g, dir));
+        if included && !excluded {
+            workspace.insert(name.clone());
+        }
+    }
+    (workspace, packages)
+}
+
+/// Workspace folder globs, from pnpm-workspace.yaml, the root package.json's `workspaces` and lerna.json.
+fn workspace_globs(root: &Path) -> Vec<String> {
+    let mut globs = vec![];
+    let json = |name: &str| std::fs::read(root.join(name)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let strings = |v: &serde_json::Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>());
+    if let Some(pkg) = json("package.json") {
+        // "workspaces": ["packages/*"], or (yarn) {"packages": ["packages/*"]}
+        globs.extend(strings(&pkg["workspaces"]).or_else(|| strings(&pkg["workspaces"]["packages"])).unwrap_or_default());
+    }
+    if let Some(lerna) = json("lerna.json") {
+        globs.extend(strings(&lerna["packages"]).unwrap_or_default());
+    }
+    // pnpm-workspace.yaml: the list under `packages:` (only that key is read, so no YAML parser is needed)
+    if let Ok(text) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
+        let mut inside = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !line.starts_with([' ', '\t', '-']) && !trimmed.is_empty() && !trimmed.starts_with('#') {
+                inside = trimmed == "packages:";
+                continue;
+            }
+            if let (true, Some(item)) = (inside, trimmed.strip_prefix('-')) {
+                let item = item.split(" #").next().unwrap_or("").trim().trim_matches(['\'', '"']);
+                if !item.is_empty() {
+                    globs.push(item.to_string());
+                }
+            }
+        }
+    }
+    globs.iter().map(|g| g.trim_start_matches("./").trim_end_matches('/').to_string()).collect()
+}
+
+/// A workspace glob against a folder path (both relative to the root, `/`-separated): `*` stands for any part of one
+/// folder name, `**` for any number of folders.
+fn glob_match(glob: &str, path: &str) -> bool {
+    fn seg(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => seg(&p[1..], s) || (!s.is_empty() && seg(p, &s[1..])),
+            (Some(a), Some(b)) if a == b => seg(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    fn parts(g: &[&str], p: &[&str]) -> bool {
+        match (g.first(), p.first()) {
+            (None, None) => true,
+            (Some(&"**"), _) => parts(&g[1..], p) || (!p.is_empty() && parts(g, &p[1..])),
+            (Some(a), Some(b)) => seg(a.as_bytes(), b.as_bytes()) && parts(&g[1..], &p[1..]),
+            _ => false,
+        }
+    }
+    let g: Vec<&str> = glob.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let p: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    parts(&g, &p)
 }
 
 /// Phase 1: imports without parsing.
@@ -317,7 +401,7 @@ fn main() {
         let Some(e) = e else { continue };
         let from = dir_of(rel);
         for spec in &e.imports {
-            if graph::is_stdlib(*lang, spec) || project.is_own(*lang, spec) {
+            if graph::is_stdlib(*lang, spec) || project.is_own(*lang, spec, rel) {
                 continue;
             }
             let key = pkg_key(*lang, spec, &from);
@@ -359,7 +443,7 @@ fn main() {
         }
         let from = dir_of(rel);
         e.imports.iter().any(|spec| {
-            if graph::is_stdlib(lang, spec) || project.is_own(lang, spec) {
+            if graph::is_stdlib(lang, spec) || project.is_own(lang, spec, rel) {
                 return false;
             }
             // network packages, and uninstalled ones (so their calls can be counted as unchecked)
@@ -454,6 +538,29 @@ mod import_tests {
 
     /// Windows checkouts have CRLF line endings, and imports often carry a comment: neither may hide an import
     /// (the prefilter would then skip the file, and a blank-imported database driver would go unfound).
+    #[test]
+    fn workspace_globs_match_folders() {
+        assert!(glob_match("packages/*", "packages/cli"));
+        assert!(!glob_match("packages/*", "packages/@n8n/db"));
+        assert!(glob_match("packages/@n8n/*", "packages/@n8n/db"));
+        assert!(glob_match("packages/frontend/**", "packages/frontend/editor-ui"));
+        assert!(glob_match("packages/frontend/**", "packages/frontend/@n8n/design-system"));
+        assert!(glob_match("crates/*/js", "crates/napi/js"));
+        assert!(glob_match("packages/core-*", "packages/core-auth"));
+        assert!(!glob_match("apps/*", "packages/web"));
+    }
+
+    #[test]
+    fn pnpm_workspace_yaml_packages_only() {
+        let dir = std::env::temp_dir().join(format!("egresslens-pnpm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pnpm-workspace.yaml"), "hoist: true\npackages:\n  - packages/*\n  # a comment\n  - 'apps/*' # trailing\n  - \"!packages/private/**\"\n\ncatalog:\n  typescript: ~5.8.3\n").unwrap();
+        let globs = workspace_globs(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(globs, ["packages/*", "apps/*", "!packages/private/**"]);
+    }
+
     #[test]
     fn go_imports_with_crlf_and_comments() {
         let src = "package p\r\n\r\nimport (\r\n\t\"database/sql\"\r\n\t_ \"github.com/lib/pq\" // postgres\r\n\tpi \"github.com/stripe/stripe-go/v76/paymentintent\"\r\n)\r\nimport \"github.com/acme/one\" // single\r\n";
