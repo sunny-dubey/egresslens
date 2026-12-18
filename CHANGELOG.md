@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - **The map is now a table.** "Which parts of the code talk to what" has a row per part of your code and a column per thing it talks to, with the calls counted in each cell and related things grouped under one heading. On a real project the map's lines crossed into a tangle you had to click through; the table reads at a glance, works with the keyboard and screen readers, and clicking a number lists the exact lines. Cytoscape.js is no longer bundled, so the extension is smaller and has one dependency fewer.
 - **A header drawn from the project.** The overview's header photo is replaced by a drawing of the project's code and what it talks to, in theme colours so light, dark and high-contrast themes all work. Python projects get a snake winding from the code to its destinations, Go projects parallel lanes with arrows, and other languages a network of curves. The main language's name is written on the right in a gradient of its colours. A line under the title names the languages and their share of the files, from the scanner's new per-language file counts. Everything is original drawing, with no logos or images to licence, and the same project always draws the same picture. The photo and its credit are removed.
