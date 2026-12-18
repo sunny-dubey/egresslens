@@ -4,9 +4,9 @@ import * as vscode from 'vscode';
 import { areDepsInstalled } from './actions';
 import { banner, LanguageShare, languageColor, languageLine } from './banner';
 import { environmentFolder } from './pyenv';
-import { areaLinks, clusters, Overlap, overlaps, usage } from './insight';
-import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
-import { CATEGORY_TITLES, VIA_TEXT } from './views';
+import { areaOf, Cluster, clusters, Overlap, overlaps, usage } from './insight';
+import { CallSite, CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Located, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
+import { VIA_TEXT } from './views';
 
 // colour classes, not inline style attributes: the page's Content Security Policy blocks those
 const COLORS: Record<string, string> = { [PACKAGE]: 'c-pkg', [HTTP]: 'c-http', [INTERNAL]: 'c-int', [CONFIG]: 'c-cfg', [RUNTIME]: 'c-rt' };
@@ -14,8 +14,19 @@ const COLORS: Record<string, string> = { [PACKAGE]: 'c-pkg', [HTTP]: 'c-http', [
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!));
 const plural = (n: number, w: string, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
 
-/** one Cytoscape element: a node (with its computed position) or an edge */
-interface El { data: Record<string, string | number | boolean>; position?: { x: number; y: number } }
+/** what clicking a cell of the connections table lists: the lines behind its number */
+interface CellInfo {
+	row: string;
+	col: string;
+	/** the service's page, when the column is one service */
+	service?: string;
+	calls: number;
+	setup: number;
+	files: number;
+	/** file, line, kind (c: call, s: client setup), service, symbol; at most CELL_SITES of them */
+	sites: { f: string; l: number; k: 'c' | 's'; s: string; y: string }[];
+}
+const CELL_SITES = 40;
 
 export class Overview {
 	private static current: Overview | undefined;
@@ -34,7 +45,7 @@ export class Overview {
 		}
 		const panel = vscode.window.createWebviewPanel('egresslens.overview', 'EgressLens', vscode.ViewColumn.Active,
 			{ enableScripts: true, retainContextWhenHidden: false,
-				localResourceRoots: Overview.extensionUri ? ['vendor'].map(d => vscode.Uri.joinPath(Overview.extensionUri!, 'media', d)) : [] });
+				localResourceRoots: [] });
 		Overview.current = new Overview(panel, model, root, project, service);
 	}
 
@@ -85,12 +96,10 @@ export class Overview {
 		const nonce = [...Array(24)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
 		const web = this.panel.webview;
 		const body = g ? this.servicePage(g) : this.home(groups);
-		// the map library is bundled with the extension (media/vendor), never fetched
-		const lib = Overview.extensionUri && !g ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor', 'cytoscape.min.js')) : undefined;
 		web.html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}' ${web.cspSource};">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">${CSS}</style></head>
-<body>${body}${lib ? `<script nonce="${nonce}" src="${lib.toString()}"></script>` : ''}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+<body>${body}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
 	}
 
 	// ------------------------------------------------------------------ home
@@ -144,11 +153,7 @@ export class Overview {
 			out.push(checklist);
 		}
 		if (groups.length) {
-			out.push('<section><h2>Map</h2><p class="hint">Your code on the left, what it talks to on the right. Boxes group things that '
-				+ 'belong together. Scroll to zoom, drag to move; click a box to zoom onto it, click anything to see what it\'s connected to.</p>');
-			out.push(this.map(groups));
-			out.push(this.legend(groups));
-			out.push('</section>');
+			out.push(this.connections(groups));
 		}
 		const ov = overlaps(m);
 		if (ov.length) {
@@ -252,112 +257,119 @@ export class Overview {
 	}
 
 	/**
-	 * The map as a graph: parts of the project on the left, what they talk to on the right, grouped into clusters.
-	 * Positions are computed here, deterministically, so the same project always draws the same map.
+	 * Which parts of the code talk to what, as a table: a row per part of the project (busiest first), a column per named
+	 * destination (the busiest, grouped by cluster), addresses from configuration and decided at runtime folded into one
+	 * column each. A cell counts the calls from that part; clicking it lists the lines. Everything is sorted, ties by name,
+	 * so the same scan always gives the same table.
 	 */
-	private map(groups: ServiceGroup[]): string {
-		const els: El[] = [];
-		const named = groups.filter(g => g.named && g.sites.length);
-		const weight = new Map(named.map(g => [g.name, g.calls + g.sites.length]));
-		const max = Math.max(1, ...weight.values());
-		const size = (w: number) => Math.round(16 + 26 * Math.sqrt(w / max));
-		const id = (kind: string, name: string) => `${kind}:${name}`;
+	private connections(groups: ServiceGroup[]): string {
+		const MAX_ROWS = 25, MAX_COLS = 14;
+		const weight = (g: ServiceGroup) => g.calls + g.sites.length;
+		const named = groups.filter(g => g.named && g.sites.length).sort((a, b) => weight(b) - weight(a) || a.name.localeCompare(b.name));
+		const top = named.slice(0, MAX_COLS);
 
-		// the project's side: its busiest parts, the rest folded into one
-		const links = areaLinks(this.model);
-		const areas = [...links.entries()].map(([a, m]) => ({ a, n: [...m.values()].reduce((t, e) => t + e.calls + e.setup, 0) }))
-			.sort((x, y) => y.n - x.n || x.a.localeCompare(y.a));
-		const AREAS = 14;
-		const shownAreas = areas.slice(0, AREAS).map(x => x.a);
-		const areaId = (a: string) => id('area', shownAreas.includes(a) ? a : '(other parts)');
-		els.push({ data: { id: 'code', label: `${this.project}: your code`, kind: 'code' } });
-		const areaList = areas.length > AREAS ? [...shownAreas, '(other parts)'] : shownAreas;
-		areaList.forEach((a, i) => els.push({
-			data: { id: id('area', a), label: a === '(other parts)' ? `${areas.length - AREAS} other parts` : a, kind: 'area', parent: 'code' },
-			position: { x: 0, y: i * 54 },
-		}));
-
-		// the outside: clusters (boxes) first, then single services, then the unnamed addresses folded into one each
-		const cl = clusters(this.model);
-		const inCluster = new Map<string, string>();
-		cl.forEach(c => c.members.forEach(m => inCluster.set(m, c.id)));
-		const items: { id?: string; label?: string; why?: string; members: string[] }[] = [
-			...cl.map(c => ({ id: id('cluster', c.id), label: c.name, why: c.why, members: c.members })),
-			...named.filter(g => !inCluster.has(g.name)).map(g => ({ members: [g.name] })),
-		];
-		const runtime = groups.filter(g => g.category === RUNTIME);
-		const config = groups.filter(g => g.category === CONFIG);
-		const CELL_W = 170, CELL_H = 74, X0 = 420;
-		const cols = [{ x: X0, y: 0 }, { x: X0 + 3 * CELL_W + 60, y: 0 }];
-		for (const it of items) {
-			const per = Math.min(3, Math.ceil(Math.sqrt(it.members.length)));
-			const rows = Math.ceil(it.members.length / per);
-			const col = cols[0].y <= cols[1].y ? cols[0] : cols[1];
-			const top = col.y + (it.id ? 34 : 0);
-			if (it.id) {
-				els.push({ data: { id: it.id, label: it.label!, why: it.why!, kind: 'cluster' } });
-			}
-			it.members.forEach((m, i) => {
-				const g = named.find(x => x.name === m)!;
-				els.push({
-					data: { id: id('svc', m), label: m.length > 30 ? m.slice(0, 29) + '…' : m, name: m, kind: 'service', category: g.category,
-						size: size(weight.get(m) ?? 1), calls: g.calls, files: g.files.length, ...(it.id ? { parent: it.id } : {}) },
-					position: { x: col.x + (i % per) * CELL_W, y: top + Math.floor(i / per) * CELL_H },
-				});
-			});
-			col.y = top + rows * CELL_H + (it.id ? 40 : 6);
+		// columns: the busiest destinations, a cluster's members side by side (a cluster sits where its busiest member would)
+		const inCluster = new Map<string, Cluster>();
+		clusters(this.model).forEach(c => c.members.forEach(m => inCluster.set(m, c)));
+		const units = new Map<string, { cluster?: Cluster; members: ServiceGroup[] }>();
+		for (const g of top) {
+			const c = inCluster.get(g.name);
+			const key = c ? `c:${c.id}` : `s:${g.name}`;
+			const u = units.get(key) ?? { cluster: c, members: [] };
+			u.members.push(g);
+			units.set(key, u);
 		}
-		const folded: [ServiceGroup[], string, string][] = [[config, 'cfg', 'addresses from configuration'], [runtime, 'rt', 'addresses decided at runtime']];
-		for (const [list, key, label] of folded) {
-			if (!list.length) {
+		interface Col { key: string; label: string; title: string; service?: string; category?: string; cluster?: Cluster }
+		const cols: Col[] = [...units.values()].flatMap(u => u.members.map(g => ({
+			key: g.name, label: g.name, title: `${g.name}: ${g.category}`, service: g.name, category: g.category, cluster: u.cluster,
+		})));
+		const folded: [string, string, ServiceGroup[]][] = [
+			['(others)', `${named.length - top.length} more`, named.slice(MAX_COLS)],
+			['(config)', 'from config', groups.filter(g => g.category === CONFIG)],
+			['(runtime)', 'decided at runtime', groups.filter(g => g.category === RUNTIME)],
+		];
+		for (const [key, label, list] of folded) {
+			if (list.length) {
+				cols.push({ key, label, title: list.map(g => g.name).sort().slice(0, 20).join(', ') + (list.length > 20 ? ', …' : '') });
+			}
+		}
+		const colOf = new Map<string, string>(cols.filter(c => c.service).map(c => [c.service!, c.key]));
+		for (const [key, , list] of folded) {
+			list.forEach(g => colOf.set(g.name, key));
+		}
+
+		// cells: every call site, by part of the project and column
+		const cells = new Map<string, { calls: number; setup: number; sites: Located<CallSite>[] }>();
+		const areaTotal = new Map<string, number>();
+		for (const g of groups) {
+			const col = colOf.get(g.name);
+			if (!col) {
 				continue;
 			}
-			const col = cols[0].y <= cols[1].y ? cols[0] : cols[1];
-			const n = list.reduce((t, g) => t + g.calls + g.sites.length, 0);
-			els.push({
-				data: { id: id('fold', key), label: `${list.length} ${label}`, kind: 'folded', category: list[0].category, size: size(Math.min(n, max)),
-					calls: list.reduce((t, g) => t + g.calls, 0), files: new Set(list.flatMap(g => g.files)).size },
-				position: { x: col.x, y: col.y + 10 },
-			});
-			col.y += CELL_H + 10;
-			list.forEach(g => weight.set(g.name, 0));
-		}
-		const target = (svc: string) => {
-			const g = groups.find(x => x.name === svc);
-			return g?.category === RUNTIME ? id('fold', 'rt') : g?.category === CONFIG ? id('fold', 'cfg') : id('svc', svc);
-		};
-
-		// edges: part of the project -> what it talks to, thicker for more calls; dashed when it only sets up a client
-		const edges = new Map<string, { calls: number; setup: number }>();
-		for (const [a, m] of links) {
-			for (const [svc, e] of m) {
-				const k = `${areaId(a)}>${target(svc)}`;
-				const cur = edges.get(k) ?? { calls: 0, setup: 0 };
-				edges.set(k, { calls: cur.calls + e.calls, setup: cur.setup + e.setup });
+			for (const site of g.sites) {
+				const area = areaOf(site.file);
+				areaTotal.set(area, (areaTotal.get(area) ?? 0) + 1);
+				const k = `${area}\n${col}`;
+				const c = cells.get(k) ?? { calls: 0, setup: 0, sites: [] };
+				c[site.item.kind === 'call' ? 'calls' : 'setup']++;
+				c.sites.push(site);
+				cells.set(k, c);
 			}
 		}
-		const emax = Math.max(1, ...[...edges.values()].map(e => e.calls + e.setup));
-		for (const [k, e] of [...edges.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-			const [source, tgt] = k.split('>');
-			els.push({ data: { id: `e:${k}`, source, target: tgt, w: 1 + 5 * Math.sqrt((e.calls + e.setup) / emax), setup: !e.calls, calls: e.calls } });
+		const areas = [...areaTotal.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([a]) => a);
+		if (!areas.length) {
+			return '';
 		}
-		const json = JSON.stringify(els).replace(/</g, '\\u003c');
-		return `<div class="mapbar"><button class="secondary" data-map="fit" title="Show everything">Fit</button>`
-			+ `<button class="secondary" data-map="in" title="Zoom in" aria-label="Zoom in">+</button>`
-			+ `<button class="secondary" data-map="out" title="Zoom out" aria-label="Zoom out">−</button>`
-			+ `<span id="mapinfo" class="hint" aria-live="polite">Click something to see what it's connected to.</span></div>`
-			+ `<div id="cy" role="img" aria-label="Map of what this project talks to: ${named.length} named destinations in ${cl.length} groups. `
-			+ `The same information is in the list below."></div>`
-			+ `<script type="application/json" id="graph">${json}</script>`
-			+ '<noscript><p class="hint">The map needs scripts; the list below has the same information.</p></noscript>';
-	}
+		const shown = areas.slice(0, MAX_ROWS);
+		const rest = areas.slice(MAX_ROWS);
+		const rows: { label: string; areas: string[] }[] = [...shown.map(a => ({ label: a, areas: [a] })),
+			...(rest.length ? [{ label: `${plural(rest.length, 'other part')}`, areas: rest }] : [])];
 
-	private legend(groups: ServiceGroup[]): string {
-		const present = CATEGORY_ORDER.filter(c => groups.some(x => x.category === c));
-		return '<ul class="legend">' + present.map(c =>
-			`<li><span class="dot ${COLORS[c]}"></span>${esc(CATEGORY_TITLES[c] ?? c)}</li>`).join('')
-			+ '<li><span class="box"></span>things that belong together (same site, same topic, built on each other)</li>'
-			+ '<li><span class="line"></span>calls it</li><li><span class="line dashed"></span>only sets up a client</li></ul>';
+		const info: CellInfo[] = [];
+		const head: string[] = [];
+		if (cols.some(c => c.cluster)) {
+			const grp: string[] = ['<tr class="grprow"><th></th>'];
+			for (let i = 0; i < cols.length;) {
+				let j = i;
+				while (j + 1 < cols.length && cols[i].cluster && cols[j + 1].cluster === cols[i].cluster) {
+					j++;
+				}
+				const c = cols[i].cluster;
+				const tight = !!cols[j + 1]?.cluster;
+				grp.push(c ? `<th class="grp${tight ? ' tight' : ''}" colspan="${j - i + 1}" title="${esc(`${c.name}: ${c.why}`)}"><div>${esc(c.name)}</div></th>` : '<th></th>');
+				i = j + 1;
+			}
+			head.push(grp.join('') + '</tr>');
+		}
+		head.push('<tr><th class="corner" scope="col">Part of your code</th>' + cols.map(c => `<th class="col" scope="col">${c.service
+			? `<a href="#" data-service="${esc(c.service)}" title="${esc(c.title)}"><span class="dot ${COLORS[c.category!] ?? COLORS[RUNTIME]}"></span>${esc(c.label)}</a>`
+			: `<span title="${esc(c.title)}">${esc(c.label)}</span>`}</th>`).join('') + '</tr>');
+		const body = rows.map(r => {
+			const tds = cols.map(col => {
+				const parts = r.areas.map(a => cells.get(`${a}\n${col.key}`)).filter((x): x is NonNullable<typeof x> => !!x);
+				if (!parts.length) {
+					return '<td></td>';
+				}
+				const calls = parts.reduce((t, p) => t + p.calls, 0), setup = parts.reduce((t, p) => t + p.setup, 0);
+				const sites = parts.flatMap(p => p.sites).sort((a, b) => a.file.localeCompare(b.file) || a.item.line - b.item.line);
+				info.push({ row: r.label, col: col.label, service: col.service, calls, setup, files: new Set(sites.map(x => x.file)).size,
+					sites: sites.slice(0, CELL_SITES).map(x => ({ f: x.file, l: x.item.line, k: x.item.kind === 'call' ? 'c' : 's', s: x.item.service,
+						y: x.item.symbol.split(/[./]/).slice(-3).join('.') })) });
+				const lv = calls >= 10 ? 3 : calls >= 3 ? 2 : calls ? 1 : 0;
+				const label = `${r.label} to ${col.label}: ${calls ? plural(calls, 'call') : ''}${calls && setup ? ', ' : ''}${setup ? plural(setup, 'client setup') : ''}`;
+				return `<td><button class="cell lv${lv}" data-cell="${info.length - 1}" aria-label="${esc(label)}" title="${esc(label)}">${calls || '⚙'}</button></td>`;
+			});
+			return `<tr><th scope="row" title="${esc(r.areas.join(', '))}">${esc(r.label)}</th>${tds.join('')}</tr>`;
+		});
+		const json = JSON.stringify(info).replace(/</g, '\\u003c');
+		return '<section><h2>Which parts of the code talk to what</h2>'
+			+ '<p class="hint">Each row is a part of your code, each column something it talks to. The number counts the calls from that part; '
+			+ '⚙ means it only sets up a client there. Click a number to see the lines.</p>'
+			+ `<div class="conn-wrap"><table class="conn"><thead>${head.join('')}</thead><tbody>${body.join('')}</tbody></table></div>`
+			+ '<p class="conn-key"><span class="sw lv1"></span>1–2 calls <span class="sw lv2"></span>3–9 <span class="sw lv3"></span>10 or more'
+			+ (rest.length ? ` · the busiest ${MAX_ROWS} parts are shown` : '') + (named.length > MAX_COLS ? ` · the busiest ${MAX_COLS} destinations have their own column` : '') + '</p>'
+			+ '<div id="cellinfo" class="cellinfo" aria-live="polite"><span class="hint">Click a number to see the lines it stands for.</span></div>'
+			+ `<script type="application/json" id="cells">${json}</script></section>`;
 	}
 
 	private serviceList(groups: ServiceGroup[]): string {
@@ -566,14 +578,37 @@ td.num { text-align: right; white-space: nowrap; color: var(--vscode-description
 .dot.big { width: 14px; height: 14px; margin: 0; }
 .tag, .chip { font-size: .8em; padding: 1px 6px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .facts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-ul.legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .9em; color: var(--vscode-descriptionForeground); }
-ul.legend .line { display: inline-block; width: 22px; border-top: 1.5px solid var(--vscode-foreground); opacity: .5; margin-right: 6px; vertical-align: middle; }
-ul.legend .line.dashed { border-top-style: dashed; }
-ul.legend .box { display: inline-block; width: 18px; height: 12px; border: 1px dashed var(--vscode-descriptionForeground); border-radius: 3px; margin-right: 6px; vertical-align: middle; }
-#cy { width: 100%; height: 640px; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.25)); border-radius: 4px; }
-.mapbar { display: flex; align-items: center; gap: 4px; margin: 8px 0; flex-wrap: wrap; }
-.mapbar button { margin-right: 0; min-width: 32px; }
-#mapinfo { margin-left: 10px; }
+.conn-wrap { overflow-x: auto; margin: 10px 0 4px; }
+table.conn { border-collapse: collapse; font-size: .92em; }
+table.conn th, table.conn td { padding: 0; }
+table.conn tr.grprow th { height: 24px; }
+table.conn th.grp { position: relative; max-width: 0; text-align: left; font-weight: 600; font-size: .85em; color: var(--vscode-descriptionForeground);
+  border-bottom: 1px dashed var(--vscode-descriptionForeground); }
+/* the heading may run on over the columns after its group; it's cut short only when another group's heading follows at once */
+table.conn th.grp div { position: absolute; left: 2px; bottom: 3px; white-space: nowrap; }
+table.conn th.grp.tight div { right: 2px; overflow: hidden; text-overflow: ellipsis; }
+table.conn th.col { vertical-align: bottom; padding: 0 0 6px; font-weight: normal; }
+table.conn th.col > * { display: block; margin: 0 auto; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap;
+  max-height: 190px; overflow: hidden; text-overflow: ellipsis; }
+table.conn th.col .dot { margin: 0 0 6px 0; }
+table.conn th.corner { vertical-align: bottom; text-align: left; font-weight: 600; padding: 0 14px 6px 0; white-space: nowrap; }
+table.conn tbody th { text-align: left; font-weight: normal; font-family: var(--vscode-editor-font-family); font-size: .95em; padding: 2px 14px 2px 0;
+  white-space: nowrap; position: sticky; left: 0; background: var(--vscode-editor-background); }
+table.conn td { width: 34px; min-width: 34px; height: 28px; text-align: center; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.2)); }
+button.cell, button.cell:hover { display: block; width: 100%; height: 28px; margin: 0; padding: 0; border-radius: 0; background: transparent;
+  color: var(--vscode-foreground); font-variant-numeric: tabular-nums; font-size: .92em; }
+button.cell.lv0 { color: var(--vscode-descriptionForeground); }
+.sw.lv1, button.cell.lv1, button.cell.lv1:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 22%, transparent); }
+.sw.lv2, button.cell.lv2, button.cell.lv2:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 45%, transparent); }
+.sw.lv3, button.cell.lv3, button.cell.lv3:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 72%, transparent); }
+button.cell:hover { filter: brightness(1.25); }
+button.cell:focus-visible, button.cell.on { outline: 2px solid var(--vscode-focusBorder, #0078d4); outline-offset: -2px; }
+.conn-key { font-size: .85em; color: var(--vscode-descriptionForeground); margin: 4px 0; }
+.conn-key .sw { display: inline-block; width: 14px; height: 10px; margin: 0 4px 0 10px; vertical-align: middle; border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.3)); }
+.conn-key .sw:first-child { margin-left: 0; }
+.cellinfo { margin: 8px 0 4px; padding: 8px 12px; border-left: 3px solid var(--vscode-focusBorder, #0078d4); background: var(--vscode-textBlockQuote-background); }
+.cellinfo ul { list-style: none; padding: 0; margin: 6px 0 0; columns: 2 320px; }
+.cellinfo li { padding: 1px 0; break-inside: avoid; }
 dl.legend-text { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 dl.legend-text dt { font-weight: 600; } dl.legend-text dd { margin: 0; color: var(--vscode-descriptionForeground); }
 .sites ul { list-style: none; padding-left: 4px; margin: 0; }
@@ -598,7 +633,26 @@ ol.checklist .actions { margin: 6px 0 2px; }
 
 const SCRIPT = `
 const vscode = acquireVsCodeApi();
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+// the connections table: a cell lists the lines behind its number
+const cellData = JSON.parse((document.getElementById('cells') || {}).textContent || '[]');
+function showCell(btn) {
+  const c = cellData[Number(btn.dataset.cell)];
+  const info = document.getElementById('cellinfo');
+  if (!c || !info) return;
+  document.querySelectorAll('button.cell.on').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  const what = [c.calls ? plural(c.calls, 'call') : '', c.setup ? plural(c.setup, 'client setup') : ''].filter(Boolean).join(', ');
+  const to = c.service ? '<a href="#" data-service="' + esc(c.service) + '">' + esc(c.col) + '</a>' : esc(c.col);
+  info.innerHTML = '<strong>' + esc(c.row) + '</strong> → ' + to + ': ' + what + ' in ' + plural(c.files, 'file') + '<ul>'
+    + c.sites.map(s => '<li><a href="#" data-file="' + esc(s.f) + '" data-line="' + s.l + '">' + (s.k === 'c' ? '→' : '⚙') + ' ' + esc(s.f) + ':' + s.l + '</a> '
+      + '<code>' + esc(s.y) + '</code>' + (c.service ? '' : ' <span class="sub">' + esc(s.s) + '</span>') + '</li>').join('')
+    + '</ul>' + (c.calls + c.setup > c.sites.length ? '<p class="hint">and ' + (c.calls + c.setup - c.sites.length) + ' more</p>' : '');
+}
 document.addEventListener('click', e => {
+  const cell = e.target.closest('[data-cell]');
+  if (cell) { e.preventDefault(); showCell(cell); return; }
   const t = e.target.closest('[data-service],[data-file],[data-cmd],[data-link]');
   if (!t) return;
   e.preventDefault();
@@ -614,83 +668,4 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// the map: drawn by the bundled Cytoscape.js with the positions the extension computed (no random layout)
-(function () {
-  const box = document.getElementById('cy');
-  const data = document.getElementById('graph');
-  if (!box || !data || typeof cytoscape !== 'function') { if (box) box.style.display = 'none'; return; }
-  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
-  const fg = css('--vscode-foreground') || '#ccc';
-  const muted = css('--vscode-descriptionForeground') || '#999';
-  const bg = css('--vscode-editor-background') || '#1e1e1e';
-  const link = css('--vscode-textLink-foreground') || '#4daafc';
-  const colors = {
-    'package': css('--vscode-charts-blue') || '#3794ff', 'HTTP API': css('--vscode-charts-green') || '#89d185',
-    'internal service': css('--vscode-charts-purple') || '#b180d7', 'address from config': css('--vscode-charts-orange') || '#d18616',
-    'address decided at runtime': muted,
-  };
-  const font = css('--vscode-font-family') || 'sans-serif';
-  const cy = cytoscape({
-    container: box, elements: JSON.parse(data.textContent), layout: { name: 'preset', fit: true, padding: 30 },
-    minZoom: 0.15, maxZoom: 3, boxSelectionEnabled: false, autoungrabify: true,
-    style: [
-      { selector: 'node', style: { 'font-family': font, 'font-size': 13, 'min-zoomed-font-size': 7, color: fg, label: 'data(label)', 'text-wrap': 'ellipsis', 'text-max-width': 150 } },
-      { selector: 'node[kind="service"], node[kind="folded"]', style: {
-        width: 'data(size)', height: 'data(size)', 'background-color': n => colors[n.data('category')] || muted,
-        'text-valign': 'bottom', 'text-margin-y': 4, 'border-width': 2, 'border-color': bg } },
-      { selector: 'node[kind="folded"]', style: { shape: 'round-rectangle', 'background-opacity': 0.55 } },
-      { selector: 'node[kind="area"]', style: { shape: 'round-rectangle', width: 190, height: 30, 'background-color': css('--vscode-textCodeBlock-background') || '#2b2b2b',
-        'border-width': 1, 'border-color': css('--vscode-widget-border') || '#444', 'text-valign': 'center', 'text-max-width': 176,
-        'font-family': css('--vscode-editor-font-family') || 'monospace' } },
-      { selector: 'node[kind="code"], node[kind="cluster"]', style: { shape: 'round-rectangle', 'background-opacity': 0.06, 'background-color': fg,
-        'border-width': 1, 'border-style': 'dashed', 'border-color': muted, 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -6,
-        'font-weight': 'bold', 'font-size': 12, padding: 16 } },
-      { selector: 'node[kind="code"]', style: { 'border-style': 'solid', 'background-opacity': 0.03 } },
-      { selector: 'edge', style: { width: 'data(w)', 'line-color': fg, opacity: 0.22, 'curve-style': 'bezier', 'target-arrow-shape': 'none' } },
-      { selector: 'edge[?setup]', style: { 'line-style': 'dashed' } },
-      { selector: '.faded', style: { opacity: 0.12 } },
-      { selector: 'edge.on', style: { opacity: 0.85, 'line-color': link } },
-      { selector: 'node.on', style: { 'border-color': link, 'border-width': 3 } },
-    ],
-  });
-  const info = document.getElementById('mapinfo');
-  const say = (html) => { info.innerHTML = html; };
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const reset = () => { cy.elements().removeClass('faded on'); say("Click something to see what it's connected to."); };
-  const focus = (n) => {
-    const near = n.isParent() ? n.children().closedNeighborhood().union(n) : n.closedNeighborhood();
-    cy.elements().addClass('faded').removeClass('on');
-    near.removeClass('faded'); near.ancestors().removeClass('faded'); near.edges().addClass('on'); n.addClass('on');
-    if (n.isParent()) n.children().removeClass('faded');
-    return near;
-  };
-  cy.on('tap', e => { if (e.target === cy) { reset(); cy.animate({ fit: { padding: 30 } }, { duration: 250 }); } });
-  cy.on('tap', 'node', e => {
-    const n = e.target, d = n.data();
-    if (d.kind === 'cluster' || d.kind === 'code') {
-      focus(n);
-      cy.animate({ fit: { eles: n.union(n.children()), padding: 50 } }, { duration: 300 });
-      say(d.kind === 'cluster' ? '<strong>' + esc(d.label) + '</strong>: ' + esc(d.why) + '. ' + n.children().length + ' inside.' : 'The parts of your code that make network calls.');
-      return;
-    }
-    const near = focus(n);
-    if (d.kind === 'area') {
-      const used = near.nodes().filter(x => x.id() !== n.id() && x.data('kind') !== 'code').map(x => x.data('label'));
-      say('<strong>' + esc(d.label) + '</strong> talks to ' + (used.length ? esc(used.join(', ')) : 'nothing directly') + '.');
-    } else {
-      const by = near.nodes().filter(x => x.data('kind') === 'area').map(x => x.data('label'));
-      const page = d.kind === 'service' ? ' <a href="#" data-service="' + esc(d.name) + '">Open its page</a>' : '';
-      say('<strong>' + esc(d.label) + '</strong>: ' + d.calls + ' call' + (d.calls === 1 ? '' : 's') + ' in ' + d.files + ' file' + (d.files === 1 ? '' : 's')
-        + (by.length ? ', from ' + esc(by.join(', ')) : '') + '.' + page);
-    }
-  });
-  cy.on('dbltap', 'node[kind="service"]', e => vscode.postMessage({ cmd: 'service', name: e.target.data('name') }));
-  cy.on('mouseover', 'node', () => { box.style.cursor = 'pointer'; });
-  cy.on('mouseout', 'node', () => { box.style.cursor = ''; });
-  document.querySelectorAll('[data-map]').forEach(b => b.addEventListener('click', () => {
-    const z = cy.zoom(), c = { x: box.clientWidth / 2, y: box.clientHeight / 2 };
-    if (b.dataset.map === 'fit') { reset(); cy.animate({ fit: { padding: 30 } }, { duration: 250 }); }
-    else cy.animate({ zoom: { level: b.dataset.map === 'in' ? z * 1.4 : z / 1.4, renderedPosition: c } }, { duration: 150 });
-  }));
-})();
 `;

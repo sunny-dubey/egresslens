@@ -5,5 +5,4 @@ node_modules
 core/target/
 bin/
 !core/tests/fixtures/**/node_modules/
-media/vendor/
 core/tests/fixtures/mixed/.vscode/

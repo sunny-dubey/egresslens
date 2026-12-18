@@ -255,7 +255,7 @@
  },
  "scripts": {
   "vscode:prepublish": "npm run compile",
-  "compile": "tsc -p ./ && node scripts/vendor.js",
+  "compile": "tsc -p ./",
   "lint": "eslint",
   "watch": "tsc -watch -p ./",
   "build:core": "cargo build --release --manifest-path core/Cargo.toml && node scripts/copy-binary.js",
@@ -267,7 +267,6 @@
   "@types/node": "^22",
   "@types/vscode": "^1.100.0",
   "@vscode/test-electron": "^3.1.0",
-  "cytoscape": "^3.35.1",
   "eslint": "^9.13.0",
   "typescript": "^5.8.2",
   "typescript-eslint": "^8.26.0"
