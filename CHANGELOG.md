@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Getting started.** The overview opens with a short checklist: install dependencies or download package source if some packages couldn't be checked, set the required keys, and the first file to read. The packages that weren't checked are listed in that step, so the install and download buttons appear only once.
 - **A deeply nested file no longer stops the scan.** Code nested tens of thousands of levels deep (generated data tables) overflowed the stack and aborted the whole scan; the syntax tree is now walked without recursion.
 - **The file cache checks content when timestamps can't be trusted.** A file edited without changing its size, within the same timestamp tick or with its modification time restored (`tar`, `rsync -a`), was served from the cache with its old findings. Such files are now compared by content.
 - Fixed: a Python module beside the importing script, hidden from the scan by a `.gitignore` pattern, was reported as a package "not checked". It is the project's own.
