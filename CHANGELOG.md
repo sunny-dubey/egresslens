@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **Getting started.** The overview opens with a short checklist: install dependencies or download package source if some packages couldn't be checked, set the required keys, and the first file to read. The packages that weren't checked are listed in that step, so the install and download buttons appear only once.
+- **A deeply nested file no longer stops the scan.** Code nested tens of thousands of levels deep (generated data tables) overflowed the stack and aborted the whole scan; the syntax tree is now walked without recursion.
+- **The file cache checks content when timestamps can't be trusted.** A file edited without changing its size, within the same timestamp tick or with its modification time restored (`tar`, `rsync -a`), was served from the cache with its old findings. Such files are now compared by content.
+- Fixed: a Python module beside the importing script, hidden from the scan by a `.gitignore` pattern, was reported as a package "not checked". It is the project's own.
+- Tests: the same project now gives identical results with 1, 2 or 8 threads, from warm caches, and with the prefilter off; the extractor has unit tests for Python and Go.
 
 ## 0.3.1
 
@@ -21,9 +25,6 @@
 - A key is linked to a service only when the variable's leading word names it (`GOOGLE_ADS_CLIENT_ID` is no longer tied to `googleapis.com`).
 - Python namespace packages (`google-genai`, `google-cloud-*`) are named by the distribution that owns the module.
 - Fixed: colour dots in the overview were blocked by the page's security policy.
-
-## Unreleased
-
 - **Go databases are found.** `database/sql` calls are named after the driver the project imports (`_ "github.com/lib/pq"` → **lib/pq**), read from the driver's own `sql.Register` call. Query builders and wrappers that only reach the network through `database/sql` (squirrel, sqlx) are named after the same database. Drivers that don't use the network (an embedded SQLite, a mock with its own driver) aren't reported.
 - **Addresses built from configuration are named.** EgressLens follows them through variables, clients and request objects: `url := fmt.Sprintf("%s/webhooks", cfg.Endpoint)`, `self.base_url = settings.API_URL`, `httpx.Client(base_url=settings.API_URL)`. Keyword arguments count only when their name says they're the address (`base_url=`, never `json=`).
 - **Runtime addresses are grouped by where they're decided**, such as *address decided at runtime in WebhookDeliveryWorker*, instead of one bucket.
