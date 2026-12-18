@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Uses the Python environment VS Code already chose.** With the Python extension installed, EgressLens reads packages from the folder's selected environment (Poetry, Pipenv, conda, pyenv, uv), so packages installed outside the project are no longer "not checked". Nothing is run: the site-packages folder is found on disk. Switching environments rescans. The overview says which environment it read, with a link to change it, and offers "Select Python environment" when packages are missing from it. `egresslens.pythonSitePackages` still takes priority, and Restricted Mode ignores both.
 - **Getting started.** The overview opens with a short checklist: install dependencies or download package source if some packages couldn't be checked, set the required keys, and the first file to read. The packages that weren't checked are listed in that step, so the install and download buttons appear only once.
 - **A deeply nested file no longer stops the scan.** Code nested tens of thousands of levels deep (generated data tables) overflowed the stack and aborted the whole scan; the syntax tree is now walked without recursion.
 - **The file cache checks content when timestamps can't be trusted.** A file edited without changing its size, within the same timestamp tick or with its modification time restored (`tar`, `rsync -a`), was served from the cache with its old findings. Such files are now compared by content.

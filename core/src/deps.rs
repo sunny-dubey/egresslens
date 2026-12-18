@@ -227,6 +227,11 @@ pub fn go_located(module: &str, dir: &Path, version: &str) -> Located {
 }
 
 impl Env {
+    /// The site-packages folders Python packages are read from, in the order they were found.
+    pub fn python_sites(&self) -> &[PathBuf] {
+        &self.py_site
+    }
+
     /// The installed package an import belongs to: the shortest module prefix exactly one distribution owns.
     /// `google.genai.types` -> ("google.genai", google_genai…dist-info); `httpx._client` -> ("httpx", …).
     pub fn py_unit(&self, spec: &str) -> Option<(String, PathBuf)> {

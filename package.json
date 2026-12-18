@@ -237,7 +237,7 @@
     "egresslens.pythonSitePackages": {
      "type": "string",
      "default": "",
-     "description": "Python site-packages folder to check unknown packages in, if the project's environment isn't in .venv / venv / env (e.g. a Poetry or conda environment)."
+     "description": "Python site-packages folder to read packages from. Overrides the environment selected in the Python extension; only needed without it, when the environment isn't in .venv / venv / env (e.g. a Poetry or conda environment)."
     },
     "egresslens.fetchPackages": {
      "type": "boolean",

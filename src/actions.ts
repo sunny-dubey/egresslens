@@ -5,18 +5,15 @@ import * as vscode from 'vscode';
 import { Model } from './model';
 
 /**
- * True if the common install artifact directories exist for this project's ecosystems.
- * node_modules for JS, .venv/venv/env for Python. Go uses a shared cache we can't easily locate.
+ * True if this project's ecosystems have somewhere installed packages live: node_modules for JS, a Python environment
+ * (the site-packages folders the core read, inside the project or the one selected in VS Code). Go uses a shared cache.
  */
-export function areDepsInstalled(root: string, manifests: string[]): boolean {
+export function areDepsInstalled(root: string, manifests: string[], pythonSites: string[]): boolean {
 	const has = (f: string) => manifests.includes(f) || fs.existsSync(path.join(root, f));
 	if (has('package.json') && !fs.existsSync(path.join(root, 'node_modules'))) {
 		return false;
 	}
-	if ((has('requirements.txt') || has('Pipfile') || has('uv.lock') || has('poetry.lock') || has('pyproject.toml'))
-		&& !fs.existsSync(path.join(root, '.venv'))
-		&& !fs.existsSync(path.join(root, 'venv'))
-		&& !fs.existsSync(path.join(root, 'env'))) {
+	if ((has('requirements.txt') || has('Pipfile') || has('uv.lock') || has('poetry.lock') || has('pyproject.toml')) && !pythonSites.length) {
 		return false;
 	}
 	return true;

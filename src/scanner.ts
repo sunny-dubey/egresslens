@@ -30,7 +30,23 @@ export class Scanner {
 		private readonly model: Model,
 		private readonly log: vscode.OutputChannel,
 		private readonly fetchAllowed: () => boolean,
+		/** site-packages of the environment the Python extension selected, if any */
+		private readonly selectedSite: () => string | undefined = () => undefined,
 	) {}
+
+	/** The site-packages folder handed to the core: the user's own setting, else the selected environment's. */
+	pythonSite(): { site: string; source: 'setting' | 'python extension' } | undefined {
+		// a folder to read is the user's choice: ignored in Restricted Mode, like the setting itself
+		if (!vscode.workspace.isTrusted) {
+			return undefined;
+		}
+		const configured = vscode.workspace.getConfiguration('egresslens').get<string>('pythonSitePackages');
+		if (configured) {
+			return { site: configured, source: 'setting' };
+		}
+		const selected = this.selectedSite();
+		return selected ? { site: selected, source: 'python extension' } : undefined;
+	}
 
 	/** Whole project. Results stream in, so the views fill up while a big repo is still scanning. */
 	scanAll(): Promise<void> {
@@ -55,9 +71,9 @@ export class Scanner {
 		if (config.get<boolean>('includeTests')) {
 			args.push('--tests');
 		}
-		const site = vscode.workspace.isTrusted ? config.get<string>('pythonSitePackages') : undefined;
-		if (site) {
-			args.push('--python-site', site);
+		const py = this.pythonSite();
+		if (py) {
+			args.push('--python-site', py.site);
 		}
 		// downloading package source to check it is opt-in (the user's own consent), and never in an untrusted workspace
 		if (this.fetchAllowed()) {

@@ -2,6 +2,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { areDepsInstalled } from './actions';
+import { environmentFolder } from './pyenv';
 import { areaLinks, clusters, Overlap, overlaps, usage } from './insight';
 import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
 import { CATEGORY_TITLES, VIA_TEXT } from './views';
@@ -61,6 +62,8 @@ export class Overview {
 				vscode.commands.executeCommand('egresslens.installDependencies');
 			} else if (m.cmd === 'fetch') {
 				vscode.commands.executeCommand('egresslens.fetchPackages');
+			} else if (m.cmd === 'pickEnv') {
+				vscode.commands.executeCommand('python.setInterpreter');
 			} else if (m.cmd === 'notes') {
 				vscode.commands.executeCommand('egresslens.copyNotes');
 			} else if (m.cmd === 'brief') {
@@ -118,8 +121,9 @@ export class Overview {
 		if (m.stats) {
 			out.push(`<p class="meta">${plural(m.stats.files, 'file')} scanned in ${m.stats.ms} ms${m.scanning ? ' · scanning…' : ''}</p>`);
 		}
+		out.push(this.pythonLine());
 		out.push('</header>');
-		const depsInstalled = areDepsInstalled(this.root, m.manifests);
+		const depsInstalled = areDepsInstalled(this.root, m.manifests, m.pythonSite);
 		const checklist = this.gettingStarted(env, depsInstalled);
 		if (checklist) {
 			out.push(checklist);
@@ -154,6 +158,26 @@ export class Overview {
 				+ `<div class="sub">${esc(o.reason)}</div></li>`).join('') + '</ul>';
 	}
 
+	/** Which Python environment packages were read from, so "not checked" can be understood (and fixed if it's the wrong one). */
+	private pythonLine(): string {
+		const m = this.model;
+		if (!m.usesPython() || (m.scanning && !m.stats)) {
+			return '';
+		}
+		const change = m.python.canSelect ? ` · <a href="#" data-cmd="pickEnv">${m.pythonSite.length ? 'Change' : 'Select'}</a>` : '';
+		if (!m.pythonSite.length) {
+			return `<p class="meta envline">Python environment: none found${change}</p>`;
+		}
+		// the core lists the folder it was given first, then the ones it found inside the project
+		const folders = m.pythonSite.map((site, i) => {
+			const how = i === 0 && m.python.source === 'python extension' ? `${m.python.label ? `${esc(m.python.label)}, ` : ''}selected in VS Code`
+				: i === 0 && m.python.source === 'setting' ? 'from the egresslens.pythonSitePackages setting'
+					: path.relative(this.root, site).startsWith('..') || path.isAbsolute(path.relative(this.root, site)) ? 'from VIRTUAL_ENV' : 'found in the project';
+			return `<code title="${esc(site)}">${esc(environmentFolder(site, this.root))}</code> (${how})`;
+		});
+		return `<p class="meta envline">Python packages read from ${folders.join(' and ')}${change}</p>`;
+	}
+
 	/** Files ranked by how many services they touch, then by calls: the integration points a newcomer should read first. */
 	private readingOrder(): { path: string; line: number; calls: number; services: string[] }[] {
 		return this.model.allFiles().map(f => {
@@ -172,17 +196,22 @@ export class Overview {
 		const u = m.unchecked;
 		if (u.length) {
 			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
+			// Python packages missing from the environment that was read: often the wrong environment, which the picker fixes
+			const python = u.some(x => x.ecosystem === 'pypi');
+			const pick = python && m.python.canSelect ? '<button class="secondary" data-cmd="pickEnv">Select Python environment</button>' : '';
+			const noEnv = python && !m.pythonSite.length ? ' No Python environment was found for this project.' : '';
 			items.push(depsInstalled
-				? `<li class="warn"><strong>Download package source</strong>: ${plural(u.length, 'package is', 'packages are')} installed, but EgressLens can't read `
-					+ `their source (possibly compiled or in a non-standard location), so it can't tell if they talk to the network: ${names}`
-					+ '<div class="actions"><button data-cmd="fetch">Download source to check</button></div>'
-					+ '<p class="hint">Downloading fetches only the packages EgressLens needs to inspect; nothing is installed or run.</p></li>'
+				? `<li class="warn"><strong>Check the remaining packages</strong>: ${plural(u.length, 'package wasn\'t', 'packages weren\'t')} found among `
+					+ `the installed dependencies, so EgressLens can't tell if they talk to the network: ${names}`
+					+ `<div class="actions"><button data-cmd="fetch">Download source to check</button>${pick}</div>`
+					+ '<p class="hint">They may be missing from the environment, compiled, or installed somewhere else. Downloading fetches only the packages '
+					+ `EgressLens needs to inspect; nothing is installed or run.${pick ? ' If the environment above isn\'t this project\'s, select the right one.' : ''}</p></li>`
 				: `<li class="warn"><strong>Install dependencies</strong>: ${plural(u.length, 'package is', 'packages are')} imported, but their source isn't `
-					+ `on disk, so EgressLens can't tell if they talk to the network: ${names}`
-					+ '<div class="actions"><button data-cmd="install">Install dependencies</button>'
+					+ `on disk, so EgressLens can't tell if they talk to the network: ${names}.${noEnv}`
+					+ `<div class="actions"><button data-cmd="install">Install dependencies</button>${pick}`
 					+ '<button class="secondary" data-cmd="fetch">Download source to check</button></div>'
 					+ '<p class="hint">Installing types the usual command into a terminal for you to run. Downloading only reads the packages; '
-					+ 'nothing is installed or run.</p></li>');
+					+ `nothing is installed or run.${pick ? ' If the project already has an environment somewhere else, select it instead.' : ''}</p></li>`);
 		}
 
 		// step 2: required env vars
@@ -518,6 +547,7 @@ ol.checklist li { padding: 7px 0; border-bottom: 1px solid var(--vscode-widget-b
 ol.checklist li:last-child { border-bottom: none; }
 ol.checklist li.warn { padding: 7px 12px; margin: 4px 0; border-bottom: none; }
 ol.checklist .actions { margin: 6px 0 2px; }
+.envline code { font-size: .95em; }
 `;
 
 const SCRIPT = `

@@ -2,7 +2,7 @@
 //!
 //! Prints one JSON object per line, as results are ready:
 //!   {"type":"file", "path", "lang", "calls":[...], "env":[...]}     files with findings
-//!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...]}
+//!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...], "python_site":[...]}
 //!   {"type":"done", ...stats}
 //!
 //! No list of services: a call is network if it reaches one of the language's built-in outbound
@@ -384,7 +384,7 @@ fn main() {
 
     let stdout = std::io::stdout();
     let mut w = std::io::BufWriter::new(stdout.lock());
-    let mut unchecked: HashMap<String, usize> = HashMap::new();
+    let mut unchecked: HashMap<(String, &'static str), usize> = HashMap::new();
     let mut used = HashMap::new();
     {
         let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
@@ -409,13 +409,15 @@ fn main() {
     // same input, same output: ties broken by name, never by hash order
     packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
     let n_packages = packages.len();
-    let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
+    let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
     unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
     let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
         .into_iter().filter(|m| root.join(m).is_file()).collect();
     let deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
-        "unchecked": unchecked.iter().map(|(n, c)| serde_json::json!({"name": n, "calls": c})).collect::<Vec<_>>()});
+        "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
+        // where Python packages were read from, so the extension can say which environment it used
+        "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
     let _ = writeln!(w, "{deps_msg}");
 
     if let Some(p) = &o.cache {
