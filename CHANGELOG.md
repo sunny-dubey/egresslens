@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in a Go repository with several `go.mod` files requiring one module at different versions, which version was read depended on the order the folders were listed in, so two machines could disagree. The highest version is now used. Versions are also compared as versions (v1.10.0 is after v1.9.0) when picking a dependency's newest cached version, and lines inside a `replace (…)` block are no longer read as requirements.
+
 ## 0.4.0
 
 - **The map is now a table.** "Which parts of the code talk to what" has a row per part of your code and a column per thing it talks to, with the calls counted in each cell and related things grouped under one heading. On a real project the map's lines crossed into a tangle you had to click through; the table reads at a glance, works with the keyboard and screen readers, and clicking a number lists the exact lines. Cytoscape.js is no longer bundled, so the extension is smaller and has one dependency fewer.

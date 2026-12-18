@@ -59,3 +59,43 @@ fn same_size_edit_with_same_mtime_is_rescanned() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(after, ["BBBB_KEY"], "the cached facts of the old content were served");
 }
+
+/// A repo with several go.mod files that require one module at different versions: the highest version is read
+/// (v1.10.0 is after v1.9.0, though not as text), whatever order the folders are listed in. Here the calling file's
+/// own module requires the highest, so that is also the version its build uses.
+#[test]
+fn go_module_required_twice_uses_highest_version() {
+    let dir = std::env::temp_dir().join(format!("egresslens-gomods-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let modcache = dir.join("modcache/github.com/acme");
+    for (v, body) in [("v1.9.0", "func Fetch(u string) { _ = u }\n"), ("v1.10.0", "func Fetch(u string) { http.Get(u) }\n")] {
+        let m = modcache.join(format!("netlib@{v}"));
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("go.mod"), "module github.com/acme/netlib\n\ngo 1.22\n").unwrap();
+        std::fs::write(m.join("netlib.go"), format!("package netlib\n\nimport \"net/http\"\n\nvar _ = http.Get\n\n{body}")).unwrap();
+    }
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    std::fs::create_dir_all(proj.join("svc")).unwrap();
+    std::fs::write(proj.join("go.mod"), "module example.com/app\n\ngo 1.22\n\nrequire (\n\tgithub.com/acme/netlib v1.10.0\n)\n\nreplace github.com/acme/other v1.0.0 => ../other\n").unwrap();
+    std::fs::write(proj.join("svc/go.mod"), "module example.com/app/svc\n\ngo 1.22\n\nrequire github.com/acme/netlib v1.9.0\n").unwrap();
+    std::fs::write(proj.join("main.go"), "package main\n\nimport \"github.com/acme/netlib\"\n\nfunc main() {\n\tnetlib.Fetch(\"https://api.example.com/v1\")\n}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_egresslens"))
+        .args(["scan", proj.to_str().unwrap()])
+        .env("GOMODCACHE", dir.join("modcache"))
+        .env("EGRESSLENS_CACHE", dir.join(".cache"))
+        .env_remove("VIRTUAL_ENV")
+        .output()
+        .expect("run egresslens");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let records: Vec<serde_json::Value> = stdout.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let calls: Vec<String> = records.iter().filter(|d| d["type"] == "file")
+        .flat_map(|d| d["calls"].as_array().unwrap().iter().map(|c| format!("{} via {}", c["service"], c["package"])).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(calls.len(), 1, "netlib.Fetch reaches the network in v1.10.0: {calls:?}\n{stdout}");
+    let deps = records.iter().find(|d| d["type"] == "deps").expect("a deps record");
+    let version = deps["packages"].as_array().unwrap().iter().find(|p| p["name"].as_str().unwrap_or("").contains("netlib"))
+        .map(|p| p["version"].as_str().unwrap_or("").to_string());
+    assert_eq!(version.as_deref(), Some("v1.10.0"), "{deps}");
+}

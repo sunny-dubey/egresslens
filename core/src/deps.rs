@@ -313,17 +313,16 @@ impl Env {
             .or_else(|| home.map(|h| h.join("go").join("pkg").join("mod")))
             .map(plain)
             .filter(|p| p.is_dir());
-        let mut go_requires = HashMap::new();
-        for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build().flatten() {
+        // every go.mod in the repo (multi-module repos): a module required at several versions gets the highest, as a
+        // Go build does, so the answer never depends on the order the folders are listed in
+        let mut go_requires: HashMap<String, String> = HashMap::new();
+        for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).sort_by_file_name(|a, b| a.cmp(b)).build().flatten() {
             if e.file_name() == "go.mod" {
                 if let Ok(t) = std::fs::read_to_string(e.path()) {
-                    for line in t.lines() {
-                        let l = line.trim().trim_start_matches("require").trim();
-                        let mut it = l.split_whitespace();
-                        if let (Some(m), Some(v)) = (it.next(), it.next()) {
-                            if v.starts_with('v') && m.contains('.') && m.contains('/') {
-                                go_requires.insert(m.to_string(), v.to_string());
-                            }
+                    for (m, v) in go_mod_requires(&t) {
+                        match go_requires.get(&m) {
+                            Some(old) if go_version_cmp(old, &v) != std::cmp::Ordering::Less => {}
+                            _ => { go_requires.insert(m, v); }
                         }
                     }
                 }
@@ -382,6 +381,57 @@ impl Env {
 }
 
 /// The module cache escapes capitals: github.com/Azure -> github.com/!azure
+/// The `require` lines of a go.mod, as (module, version); `replace`, `exclude` and `retract` lines are not requirements.
+pub fn go_mod_requires(text: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let mut block = "";
+    for line in text.lines() {
+        let l = line.split("//").next().unwrap_or("").trim();
+        if block.is_empty() {
+            let Some((kw, rest)) = l.split_once(char::is_whitespace) else { continue };
+            let rest = rest.trim();
+            if rest == "(" {
+                block = match kw { "require" => "require", _ => "other" };
+                continue;
+            }
+            if kw != "require" {
+                continue;
+            }
+            let mut it = rest.split_whitespace();
+            if let (Some(m), Some(v)) = (it.next(), it.next()) {
+                out.push((m.to_string(), v.to_string()));
+            }
+        } else if l == ")" {
+            block = "";
+        } else if block == "require" {
+            let mut it = l.split_whitespace();
+            if let (Some(m), Some(v)) = (it.next(), it.next()) {
+                out.push((m.to_string(), v.to_string()));
+            }
+        }
+    }
+    out.retain(|(m, v)| v.starts_with('v') && m.contains('.') && m.contains('/'));
+    out
+}
+
+/// Go module versions in version order: v1.10.0 is after v1.9.0, and a pre-release before its release.
+pub fn go_version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parts(v: &str) -> (Vec<u64>, Option<&str>) {
+        let v = v.trim_start_matches('v');
+        let v = v.split('+').next().unwrap_or(v); // +incompatible
+        let (core, pre) = match v.split_once('-') { Some((c, p)) => (c, Some(p)), None => (v, None) };
+        (core.split('.').map(|n| n.parse().unwrap_or(0)).collect(), pre)
+    }
+    let (ca, pa) = parts(a);
+    let (cb, pb) = parts(b);
+    ca.cmp(&cb).then_with(|| match (pa, pb) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(x), Some(y)) => x.cmp(y),
+    })
+}
+
 pub fn go_escape(m: &str) -> String {
     m.chars().map(|c| if c.is_ascii_uppercase() { format!("!{}", c.to_ascii_lowercase()) } else { c.to_string() }).collect()
 }
@@ -396,7 +446,7 @@ fn latest_in_cache(cache: &Path, spec: &str) -> Option<(String, String)> {
         let Ok(rd) = std::fs::read_dir(join_rel(cache, parent)) else { continue };
         let mut versions: Vec<String> = rd.flatten().filter_map(|e| e.file_name().to_str()
             .and_then(|n| n.strip_prefix(&format!("{base}@")).map(|v| v.to_string()))).collect();
-        versions.sort();
+        versions.sort_by(|a, b| go_version_cmp(a, b).then_with(|| a.cmp(b)));
         if let Some(v) = versions.pop() {
             return Some((m, v));
         }
@@ -741,6 +791,24 @@ mod path_tests {
         assert_eq!(plain(PathBuf::from(r"\\?\C:\work\repo")), PathBuf::from(r"C:\work\repo"));
         assert_eq!(plain(PathBuf::from(r"\\?\UNC\host\share")), PathBuf::from(r"\\?\UNC\host\share"));
         assert_eq!(plain(PathBuf::from("/home/me/repo")), PathBuf::from("/home/me/repo"));
+    }
+
+    #[test]
+    fn go_versions_in_version_order() {
+        use std::cmp::Ordering::*;
+        assert_eq!(go_version_cmp("v1.10.0", "v1.9.0"), Greater);
+        assert_eq!(go_version_cmp("v1.2.0-rc.1", "v1.2.0"), Less);
+        assert_eq!(go_version_cmp("v2.0.0+incompatible", "v1.9.9"), Greater);
+        assert_eq!(go_version_cmp("v0.0.0-20240101000000-abc", "v0.0.0-20231231000000-def"), Greater);
+        assert_eq!(go_version_cmp("v1.2.3", "v1.2.3"), Equal);
+    }
+
+    #[test]
+    fn go_mod_requires_skips_replace_and_exclude() {
+        let gomod = "module example.com/app\n\ngo 1.22\n\nrequire github.com/a/one v1.2.0 // indirect\n\nrequire (\n\tgithub.com/b/two v0.3.1\n\tgolang.org/x/net v0.20.0 // indirect\n)\n\nreplace (\n\tgithub.com/c/three v1.0.0 => ../three\n)\n\nexclude github.com/d/four v1.0.0\nreplace github.com/e/five v1.0.0 => github.com/e/six v1.1.0\n";
+        let got = go_mod_requires(gomod);
+        assert_eq!(got, vec![("github.com/a/one".into(), "v1.2.0".into()), ("github.com/b/two".into(), "v0.3.1".into()),
+            ("golang.org/x/net".into(), "v0.20.0".into())]);
     }
 
     #[test]
