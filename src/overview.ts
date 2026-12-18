@@ -214,7 +214,13 @@ export class Overview {
 
 		// step 1: packages whose source couldn't be read, so the findings are incomplete until they are
 		const u = m.unchecked;
-		if (u.length) {
+		if (u.length && m.downloading) {
+			// the core is downloading these right now: no buttons, the results update when it's done
+			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
+			items.push(`<li><strong>Checking ${plural(u.length, 'more package', 'more packages')}</strong>: downloading their source now, `
+				+ `so the results below may grow: ${names}`
+				+ '<p class="hint">Results so far come from the installed packages. Nothing is installed or run.</p></li>');
+		} else if (u.length) {
 			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
 			// Python packages missing from the environment that was read: often the wrong environment, which the picker fixes
 			const python = u.some(x => x.ecosystem === 'pypi');

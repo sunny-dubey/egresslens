@@ -131,6 +131,7 @@ export class Scanner {
 				}
 				if (extra.length === 0) {
 					this.model.scanning = false;
+					this.model.downloading = false;
 					this.running = undefined;
 				}
 				this.log.appendLine(`scan finished in ${Date.now() - started} ms`);
