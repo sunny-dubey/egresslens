@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
+- **Published to the VS Code Marketplace.** The publisher ID is now `SunnyDubey` (the ID `sunny-dubey` was taken there), so the extension is `SunnyDubey.egresslens` on both the VS Code Marketplace and Open VSX. Earlier versions on Open VSX under `sunny-dubey` won't update to this one; uninstall them and install `SunnyDubey.egresslens`.
 - **A monorepo's own packages are no longer "not checked".** In a JavaScript or TypeScript monorepo, packages listed in `pnpm-workspace.yaml`, the root `package.json`'s `workspaces` or `lerna.json` are the project's own code, as is a package importing its own name. On n8n the "not checked" list drops from 465 to 391 packages, and next.js, supabase-js, axios and consul's UI no longer list themselves. Scans are also faster: imports of the project's own packages no longer make a file worth parsing.
 - Fixed: the global `fetch` handed on without being called (`const send = options.fetch ?? fetch`) was only found when the file also happened to import something else that needed parsing.
 
