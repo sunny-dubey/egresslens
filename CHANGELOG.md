@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Results appear right away when package downloads are on.** With `egresslens.fetchPackages`, the overview used to stay empty until every package not installed had been downloaded and read, which took minutes on a large project. Now the results from the installed packages show within seconds, the Getting started checklist says which packages are being downloaded, and the results update when the downloads finish. The final results are the same as before.
+
 ## 0.4.0
 
 - **The map is now a table.** "Which parts of the code talk to what" has a row per part of your code and a column per thing it talks to, with the calls counted in each cell and related things grouped under one heading. On a real project the map's lines crossed into a tangle you had to click through; the table reads at a glance, works with the keyboard and screen readers, and clicking a number lists the exact lines. Cytoscape.js is no longer bundled, so the extension is smaller and has one dependency fewer.

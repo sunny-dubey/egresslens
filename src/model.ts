@@ -83,6 +83,8 @@ export interface DepsMessage {
 	unchecked: Unchecked[];
 	/** site-packages folders Python packages were read from (empty: no Python environment found) */
 	python_site?: string[];
+	/** a first look from the installed packages only: the unchecked ones are being downloaded, and another deps message follows */
+	downloading?: boolean;
 }
 
 /** An imported package that couldn't be checked; ecosystem is pypi, npm or go. */
@@ -185,6 +187,8 @@ export class Model {
 	/** languages: every file of the project by language (typescript includes tsx), most files first */
 	stats: { files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] } | undefined;
 	scanning = false;
+	/** results so far come from the installed packages only; package source is being downloaded to check the rest */
+	downloading = false;
 	/** names from .env.example-style files; undefined if the project has none */
 	documented: Set<string> | undefined;
 	packages: PackageInfo[] = [];
@@ -199,6 +203,7 @@ export class Model {
 
 	setDeps(msg: DepsMessage): void {
 		this.transportCache = undefined;
+		this.downloading = msg.downloading === true;
 		this.packages = msg.packages ?? [];
 		this.unchecked = msg.unchecked ?? [];
 		this.pythonSite = msg.python_site ?? [];
@@ -208,13 +213,19 @@ export class Model {
 
 	clear(): void {
 		this.transportCache = undefined;
+		this.downloading = false;
 		this.files.clear();
 		this.changed.fire();
 	}
 
+	/** A file's findings, replacing earlier ones; a result with nothing in it means the file has nothing now. */
 	set(result: FileResult): void {
 		this.transportCache = undefined;
-		this.files.set(result.path, result);
+		if (!result.calls.length && !result.env.length) {
+			this.files.delete(result.path);
+		} else {
+			this.files.set(result.path, result);
+		}
 	}
 
 	remove(path: string): void {
