@@ -133,8 +133,8 @@ pub struct Ctx<'a> {
     pub resolver: &'a mut Resolver,
     pub project: &'a Project,
     pub root: &'a Path,
-    /// package -> calls that couldn't be judged (not installed)
-    pub unchecked: &'a mut HashMap<String, usize>,
+    /// (package, ecosystem) -> calls that couldn't be judged (not installed)
+    pub unchecked: &'a mut HashMap<(String, &'static str), usize>,
     /// packages reached, for the report
     pub used: &'a mut HashMap<String, (crate::deps::Located, std::sync::Arc<graph::Summary>, usize)>,
 }
@@ -254,7 +254,7 @@ pub fn classify(f: &FileFacts, ctx: &mut Ctx) -> FileResult {
                     if lang == Lang::Python && is_sibling_or_local(ctx.project, &from, &spec) {
                         continue; // not installed because it's the project's own module
                     }
-                    *ctx.unchecked.entry(graph::package_of(lang, &spec)).or_default() += 1;
+                    *ctx.unchecked.entry((graph::package_of(lang, &spec), lang.ecosystem())).or_default() += 1;
                 }
                 Verdict::NotNet => {}
             },

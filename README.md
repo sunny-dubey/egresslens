@@ -52,6 +52,8 @@ Open a project and the scan starts by itself. The overview opens on the first sc
 
 For the best results, install the project's dependencies first (`.venv`, `node_modules`, `go mod download`): EgressLens reads them to tell a network call from an ordinary one. What isn't installed is listed as *not checked*, never guessed.
 
+For Python, EgressLens reads packages from the environment VS Code has already selected for the folder (with the Python extension installed), as well as `.venv`, `venv` and `env` in the project. The overview shows which environment it read, with a link to change it.
+
 ## Ways to use it
 
 **Your first hour in a new codebase.** Open the overview before reading any code. In one page you see what the project depends on at runtime, which parts of the code talk to what, and which files to read first. Click a service to see every call site.
@@ -174,7 +176,7 @@ Python and Go first, then TypeScript and JavaScript:
 |---|---|---|
 | `egresslens.includeTests` | `false` | Also scan test files |
 | `egresslens.codeLens` | `true` | Show what each line talks to, above the line |
-| `egresslens.pythonSitePackages` | | A Python `site-packages` folder, if the environment isn't `.venv` / `venv` / `env` or `$VIRTUAL_ENV` |
+| `egresslens.pythonSitePackages` | | A Python `site-packages` folder to read packages from. Overrides the environment selected in the Python extension; only needed without it, when the environment isn't `.venv` / `venv` / `env` or `$VIRTUAL_ENV` |
 | `egresslens.fetchPackages` | `false` | Download the source of packages that aren't installed, to check them |
 | `egresslens.openOverview` | `true` | Open the overview the first time a project is scanned |
 

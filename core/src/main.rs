@@ -2,8 +2,8 @@
 //!
 //! Prints one JSON object per line, as results are ready:
 //!   {"type":"file", "path", "lang", "calls":[...], "env":[...]}     files with findings
-//!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...]}
-//!   {"type":"done", ...stats}
+//!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...], "python_site":[...]}
+//!   {"type":"done", "languages":[{"name","files"}...], ...stats}
 //!
 //! No list of services: a call is network if it reaches one of the language's built-in outbound
 //! network functions, directly or through the package code it calls (graph.rs, deps.rs).
@@ -384,7 +384,7 @@ fn main() {
 
     let stdout = std::io::stdout();
     let mut w = std::io::BufWriter::new(stdout.lock());
-    let mut unchecked: HashMap<String, usize> = HashMap::new();
+    let mut unchecked: HashMap<(String, &'static str), usize> = HashMap::new();
     let mut used = HashMap::new();
     {
         let mut ctx = Ctx { sql: &sql, resolver: &mut resolver, project: &project, root: &root, unchecked: &mut unchecked, used: &mut used };
@@ -409,13 +409,15 @@ fn main() {
     // same input, same output: ties broken by name, never by hash order
     packages.sort_by(|a, b| b["calls"].as_u64().cmp(&a["calls"].as_u64()).then(a["name"].as_str().cmp(&b["name"].as_str())));
     let n_packages = packages.len();
-    let mut unchecked: Vec<(String, usize)> = unchecked.into_iter().collect();
+    let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
     unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
     let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
         .into_iter().filter(|m| root.join(m).is_file()).collect();
     let deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
-        "unchecked": unchecked.iter().map(|(n, c)| serde_json::json!({"name": n, "calls": c})).collect::<Vec<_>>()});
+        "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
+        // where Python packages were read from, so the extension can say which environment it used
+        "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
     let _ = writeln!(w, "{deps_msg}");
 
     if let Some(p) = &o.cache {
@@ -430,8 +432,16 @@ fn main() {
         }
         let _ = std::fs::write(p, serde_json::to_vec(&Cache { version: CACHE_VERSION.into(), files: files_map }).unwrap());
     }
+    // the project's language mix (all its files, not just this run's): most files first, ties by name
+    let mut langs: HashMap<&str, usize> = HashMap::new();
+    for (_, lang) in &all_files {
+        *langs.entry(if *lang == Lang::Tsx { Lang::TypeScript.name() } else { lang.name() }).or_default() += 1;
+    }
+    let mut langs: Vec<(&str, usize)> = langs.into_iter().collect();
+    langs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let done = serde_json::json!({
-        "type": "done", "files": files.len(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
+        "type": "done", "files": files.len(),
+        "languages": langs.iter().map(|(name, n)| serde_json::json!({"name": name, "files": n})).collect::<Vec<_>>(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
         "cached": cached.into_inner(), "skipped_large": large.into_inner(), "ms": t0.elapsed().as_millis() as u64,
         "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
     });

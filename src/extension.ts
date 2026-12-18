@@ -6,6 +6,7 @@ import { brief, Cluster, clusters } from './insight';
 import { Model, ServiceGroup } from './model';
 import { onboardingNotes } from './notes';
 import { Overview } from './overview';
+import { ActiveEnv, activeEnvironment, hasPythonExtension, onEnvironmentChange } from './pyenv';
 import { findBinary, Scanner } from './scanner';
 import { EnvTree, Lenses, ServicesTree } from './views';
 
@@ -29,7 +30,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 	const storage = context.storageUri ?? context.globalStorageUri;
 	await vscode.workspace.fs.createDirectory(storage);
 	const model = new Model();
-	const scanner = new Scanner(binary, root, path.join(storage.fsPath, 'scan-cache.json'), model, log, () => fetchAllowed(context));
+	// the Python environment VS Code already chose for this folder; known a moment after activation, if at all
+	let selected: ActiveEnv | undefined;
+	const scanner = new Scanner(binary, root, path.join(storage.fsPath, 'scan-cache.json'), model, log, () => fetchAllowed(context),
+		() => selected?.site);
+	const describePython = () => {
+		const py = scanner.pythonSite();
+		model.python = { source: py?.source, label: py?.source === 'python extension' ? selected?.label : undefined, canSelect: hasPythonExtension() };
+	};
+	describePython();
+	// ask the Python extension which environment is active; rescan only when that changes which folder is read
+	const refreshEnvironment = async () => {
+		const before = scanner.pythonSite()?.site;
+		selected = await activeEnvironment(folder.uri);
+		describePython();
+		if (scanner.pythonSite()?.site !== before) {
+			log.appendLine(`Python environment: ${selected ? `${selected.label} at ${selected.prefix}` : 'none selected'}`);
+			void scanner.scanAll();
+		} else {
+			model.notify();
+		}
+	};
 
 	const services = new ServicesTree(model, root);
 	services.view = vscode.window.createTreeView('egresslens.services', { treeDataProvider: services, showCollapseAll: true });
@@ -130,11 +151,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<TestAp
 		}),
 		vscode.workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('egresslens.includeTests') || e.affectsConfiguration('egresslens.pythonSitePackages')) {
+				describePython();
 				scanner.scanAll();
 			}
 		}),
 	);
 	const first = scanner.scanAll();
+	// follow the user switching environments; the Python extension may also be installed while the folder is open
+	let listening = false;
+	const follow = async () => {
+		if (!listening && hasPythonExtension()) {
+			listening = true;
+			const sub = await onEnvironmentChange(() => void refreshEnvironment());
+			if (sub) {
+				context.subscriptions.push(sub);
+			} else {
+				listening = false;
+			}
+		}
+		await refreshEnvironment();
+	};
+	void follow();
+	context.subscriptions.push(vscode.extensions.onDidChange(() => {
+		if (hasPythonExtension() !== model.python.canSelect) {
+			void follow();
+		}
+	}));
 	// the first time a project is opened, show what it talks to without being asked
 	const welcomed = 'egresslens.welcomed';
 	if (!context.workspaceState.get<boolean>(welcomed) && vscode.workspace.getConfiguration('egresslens').get<boolean>('openOverview', true)) {

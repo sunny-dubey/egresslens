@@ -80,7 +80,22 @@ export interface DepsMessage {
 	/** dependency files at the project root: package.json, requirements.txt, go.mod… */
 	manifests: string[];
 	/** imported third-party packages whose source wasn't available, so they couldn't be checked */
-	unchecked: { name: string; calls: number }[];
+	unchecked: Unchecked[];
+	/** site-packages folders Python packages were read from (empty: no Python environment found) */
+	python_site?: string[];
+}
+
+/** An imported package that couldn't be checked; ecosystem is pypi, npm or go. */
+export interface Unchecked { name: string; calls: number; ecosystem?: string }
+
+/** The Python environment as the overview describes it. */
+export interface PythonEnvInfo {
+	/** where the folder EgressLens was given came from; undefined when it only looked inside the project */
+	source?: 'setting' | 'python extension';
+	/** "Python 3.12.1, Venv .venv", from the Python extension */
+	label?: string;
+	/** the Python extension is installed, so its environment picker can be offered */
+	canSelect: boolean;
 }
 
 export interface Located<T> { file: string; item: T }
@@ -167,13 +182,16 @@ export class Model {
 	private files = new Map<string, FileResult>();
 	private readonly changed = new vscode.EventEmitter<void>();
 	readonly onDidChange = this.changed.event;
-	stats: { files: number; parsed: number; ms: number } | undefined;
+	/** languages: every file of the project by language (typescript includes tsx), most files first */
+	stats: { files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] } | undefined;
 	scanning = false;
 	/** names from .env.example-style files; undefined if the project has none */
 	documented: Set<string> | undefined;
 	packages: PackageInfo[] = [];
-	unchecked: { name: string; calls: number }[] = [];
+	unchecked: Unchecked[] = [];
 	manifests: string[] = [];
+	pythonSite: string[] = [];
+	python: PythonEnvInfo = { canSelect: false };
 	fetched: string[] = [];
 	/** narrows the services view: matched against names, categories, packages and file paths */
 	filter = '';
@@ -183,6 +201,7 @@ export class Model {
 		this.transportCache = undefined;
 		this.packages = msg.packages ?? [];
 		this.unchecked = msg.unchecked ?? [];
+		this.pythonSite = msg.python_site ?? [];
 		this.manifests = msg.manifests ?? [];
 		this.fetched = msg.fetched ?? [];
 	}
@@ -213,6 +232,13 @@ export class Model {
 
 	allFiles(): FileResult[] {
 		return [...this.files.values()];
+	}
+
+	/** The project has Python code or Python dependency files, so which Python environment is used matters. */
+	usesPython(): boolean {
+		return this.manifests.some(m => ['requirements.txt', 'pyproject.toml', 'Pipfile', 'poetry.lock', 'uv.lock'].includes(m))
+			|| this.unchecked.some(u => u.ecosystem === 'pypi') || this.packages.some(p => p.ecosystem === 'pypi')
+			|| this.allFiles().some(f => f.lang === 'python');
 	}
 
 	package(name: string): PackageInfo | undefined {
