@@ -233,6 +233,18 @@ export class Overview {
 			items.push(`<li><strong>Checking ${plural(u.length, 'more package', 'more packages')}</strong>: downloading their source now, `
 				+ `so the results below may grow: ${names}`
 				+ '<p class="hint">Results so far come from the installed packages. Nothing is installed or run.</p></li>');
+		} else if (u.length && m.fetchOn) {
+			// downloading was on: offering it again would do nothing new, so say why these are still unchecked
+			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
+			items.push(m.fetchLimited
+				? `<li class="warn"><strong>Check the remaining packages</strong>: EgressLens downloads a limited number of packages per scan, `
+					+ `the most-used first. ${plural(u.length, 'package wasn\'t', 'packages weren\'t')} checked yet: ${names}`
+					+ '<div class="actions"><button data-cmd="scan">Rescan to continue</button></div>'
+					+ '<p class="hint">Packages already downloaded are kept, so each scan checks more of them.</p></li>'
+				: `<li><strong>${plural(u.length, 'package', 'packages')} couldn't be downloaded</strong>, so EgressLens can't tell if `
+					+ `${u.length === 1 ? 'it talks' : 'they talk'} to the network: ${names}`
+					+ '<p class="hint">They may be private, renamed, or not on the public registry (npm, PyPI, the Go module proxy). '
+					+ 'Installing the project\'s dependencies lets EgressLens read them.</p></li>');
 		} else if (u.length) {
 			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
 			// Python packages missing from the environment that was read: often the wrong environment, which the picker fixes

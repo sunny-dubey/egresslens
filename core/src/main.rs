@@ -174,7 +174,91 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
         }
     }
     let (js_workspace, js_packages) = js_packages(root);
-    Project { local_roots, go_modules, local_names, js_workspace, js_packages }
+    let js_configs = js_configs(root);
+    Project { local_roots, go_modules, local_names, js_workspace, js_packages, js_configs, js_base_hits: Default::default() }
+}
+
+/// Every tsconfig.json / jsconfig.json that sets `baseUrl` or `paths`, in path order.
+fn js_configs(root: &Path) -> Vec<classify::JsConfig> {
+    let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(8)).sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false) && SKIP_DIRS.contains(&e.file_name().to_str().unwrap_or(""))))
+        .build();
+    let Ok(real_root) = root.canonicalize() else { return vec![] };
+    // inside the project, and not an installed package
+    let ours = |p: &Path| p.starts_with(&real_root) && !p.components().any(|c| c.as_os_str() == "node_modules");
+    let mut out = vec![];
+    for e in walker.flatten() {
+        let n = e.file_name().to_str().unwrap_or("");
+        if n != "tsconfig.json" && n != "jsconfig.json" {
+            continue;
+        }
+        let Some(dir) = e.path().parent() else { continue };
+        let Some(v) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&jsonc(&t)).ok()) else { continue };
+        let opts = &v["compilerOptions"];
+        let base_url = opts["baseUrl"].as_str();
+        let base = base_url.and_then(|b| dir.join(b).canonicalize().ok()).filter(|b| ours(b));
+        // paths are relative to baseUrl, or to the config's folder without one
+        let rel_to = base_url.map(|b| dir.join(b)).unwrap_or_else(|| dir.to_path_buf());
+        let mut paths = vec![];
+        for (key, targets) in opts["paths"].as_object().into_iter().flatten() {
+            let inside = targets.as_array().into_iter().flatten().filter_map(|t| t.as_str()).any(|t| {
+                let t = t.split('*').next().unwrap_or(t);
+                if t.split(['/', '\\']).any(|seg| seg == "node_modules") {
+                    return false; // an installed package, even before it's installed
+                }
+                let mut p = rel_to.join(t);
+                // the part before `*` may name a folder or a file prefix: check the nearest folder that exists
+                while !p.exists() && p.pop() {}
+                p.canonicalize().is_ok_and(|p| ours(&p))
+            });
+            if inside {
+                paths.push(key.strip_suffix('*').unwrap_or(key).to_string());
+            }
+        }
+        if base.is_none() && paths.is_empty() {
+            continue;
+        }
+        let scope = dir.strip_prefix(root).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        out.push(classify::JsConfig { scope, base, paths });
+    }
+    out
+}
+
+/// JSON with comments and trailing commas (tsconfig.json) as plain JSON. Works on bytes: comments and the
+/// characters it looks for are ASCII, and everything else is copied as it is.
+fn jsonc(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            out.push(c);
+            if c == b'\\' && i + 1 < b.len() {
+                out.push(b[i + 1]);
+                i += 1;
+            } else if c == b'"' {
+                in_str = false;
+            }
+        } else if c == b'"' {
+            in_str = true;
+            out.push(c);
+        } else if b[i..].starts_with(b"//") {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        } else if b[i..].starts_with(b"/*") {
+            i = b[i + 2..].windows(2).position(|w| w == b"*/").map(|j| i + 2 + j + 2).unwrap_or(b.len());
+            continue;
+        } else if c == b',' && b[i + 1..].iter().find(|x| !x.is_ascii_whitespace()).is_some_and(|x| *x == b'}' || *x == b']') {
+            // a trailing comma
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The project's npm packages: the names of its workspace packages, and every package.json's (folder, name).
@@ -416,7 +500,12 @@ fn main() {
     let mut n_unchecked = 0;
     let mut entries = entries;
     let mut facts: Vec<(String, Lang, CacheEntry)> = vec![];
+    // the packages the preview pass couldn't check, most-called first: what the fetch pass downloads first
+    let mut wanted: Vec<(String, &'static str)> = vec![];
     for (pass, fetcher) in passes.into_iter().enumerate() {
+        if let Some(f) = &fetcher {
+            f.prefetch(&wanted);
+        }
         let preview = pass + 1 < n_passes;
         // ---------------------------------------------------------------- phase 2: packages
         let t_deps = Instant::now();
@@ -534,14 +623,25 @@ fn main() {
         let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
         unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         n_unchecked = unchecked.len();
+        wanted = unchecked.iter().map(|((n, eco), _)| (n.clone(), *eco)).collect();
         deps_scanned += resolver.scanned;
-        let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+        // downloads run in parallel, so the log is in no particular order: sorted, for the same output every time
+        let mut fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+        fetched.sort();
+        let fetch_limited = resolver.fetcher.as_ref().is_some_and(|f| f.limited.load(Ordering::Relaxed));
         let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
             .into_iter().filter(|m| root.join(m).is_file()).collect();
         let mut deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
             "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
             // where Python packages were read from, so the extension can say which environment it used
             "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
+        if resolver.fetcher.is_some() {
+            deps_msg["fetch"] = true.into(); // missing packages were downloaded (or already in the download cache)
+        }
+        if fetch_limited {
+            // some packages weren't downloaded: the most-called were, and the rest are still listed as not checked
+            deps_msg["fetch_limited"] = true.into();
+        }
         if preview {
             // the packages not checked yet are being downloaded now; a later deps message replaces this one
             deps_msg["downloading"] = true.into();

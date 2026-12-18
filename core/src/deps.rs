@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Bump when seeds or the analysis change, so cached summaries are recomputed.
-const ENGINE: &str = "g27";
+const ENGINE: &str = "g28";
 const MAX_FILES: usize = 6000;
 const MAX_BYTES: u64 = 2_000_000;
 const MAX_DEPTH: usize = 12;
@@ -509,6 +509,11 @@ impl Resolver {
         loc
     }
 
+    /// Downloads refused so far because of the limit on dependencies.
+    fn refused(&self) -> usize {
+        self.fetcher.as_ref().map(|f| f.refused.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0)
+    }
+
     /// A monorepo workspace package links back into the project: that's the project's own code.
     pub fn is_workspace(&self, loc: &Located) -> bool {
         match (loc.dir.canonicalize(), self.env.root.canonicalize()) {
@@ -558,6 +563,7 @@ impl Resolver {
             }
         }
         self.in_progress.insert(key.clone());
+        let refused_before = self.refused();
         self.depth += 1;
         let facts = parse_package(&loc);
         self.scanned += 1;
@@ -594,7 +600,10 @@ impl Resolver {
         });
         self.depth -= 1;
         self.in_progress.remove(&key);
-        if let Some(p) = disk.as_ref().filter(|_| self.save_summaries) {
+        // a dependency that wasn't downloaded because of the limit makes this summary incomplete: keep it for this
+        // scan only, so a later scan (with more packages downloaded) computes it again
+        let complete = self.refused() == refused_before;
+        if let Some(p) = disk.as_ref().filter(|_| self.save_summaries && complete) {
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }

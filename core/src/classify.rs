@@ -63,6 +63,36 @@ pub struct Project {
     /// every package.json in the project: (its folder, relative to the root; its name). A package importing its own
     /// name (`import x from 'axios'` inside axios) is importing itself.
     pub js_packages: Vec<(String, String)>,
+    /// tsconfig/jsconfig files that set `baseUrl` or `paths`
+    pub js_configs: Vec<JsConfig>,
+    /// (config index, import) -> resolves under that config's baseUrl
+    pub js_base_hits: std::sync::Mutex<HashMap<(usize, String), bool>>,
+}
+
+/// What a tsconfig.json / jsconfig.json says about bare imports. TypeScript looks one up under `baseUrl` before
+/// node_modules (`"baseUrl": "."` makes `import 'modules/sdk'` the project's `modules/sdk`), and `paths` maps
+/// prefixes to the project's folders (`"@components/*": ["src/components/*"]`).
+pub struct JsConfig {
+    /// the folder the config is in, relative to the root: it applies to the files under it
+    pub scope: String,
+    pub base: Option<std::path::PathBuf>,
+    /// `paths` keys that point into the project: "@components/" for `@components/*`, "config" for an exact `config`
+    pub paths: Vec<String>,
+}
+
+/// The file an import names under a folder, as TypeScript would find it: the file itself with a script extension,
+/// or a folder with an index file or a package.json.
+fn ts_resolves(base: &Path, spec: &str) -> bool {
+    const EXT: &[&str] = &["ts", "tsx", "d.ts", "js", "jsx", "mjs", "cjs", "mts", "cts"];
+    if spec.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return false;
+    }
+    let p = base.join(spec);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    p.is_file() && EXT.iter().any(|e| name.ends_with(&format!(".{e}")))
+        || EXT.iter().any(|e| p.with_file_name(format!("{name}.{e}")).is_file())
+        || p.join("package.json").is_file()
+        || EXT.iter().any(|e| p.join(format!("index.{e}")).is_file())
 }
 
 impl Project {
@@ -74,6 +104,21 @@ impl Project {
             _ => {
                 if spec.starts_with('.') || spec.starts_with('/') || spec.starts_with("@/") || spec.starts_with("~/") || spec.starts_with('#') {
                     return true;
+                }
+                // the deepest tsconfig/jsconfig that covers this file: its paths, then its baseUrl
+                let config = self.js_configs.iter().enumerate()
+                    .filter(|(_, c)| c.scope.is_empty() || file.starts_with(&format!("{}/", c.scope)))
+                    .max_by_key(|(_, c)| c.scope.len());
+                if let Some((i, c)) = config {
+                    if c.paths.iter().any(|p| spec == p || p.ends_with('/') && spec.starts_with(p.as_str())) {
+                        return true;
+                    }
+                    if let Some(base) = &c.base {
+                        let mut hits = self.js_base_hits.lock().unwrap();
+                        if *hits.entry((i, spec.to_string())).or_insert_with(|| ts_resolves(base, spec)) {
+                            return true;
+                        }
+                    }
                 }
                 let pkg = graph::package_of(lang, spec);
                 self.js_workspace.contains(&pkg) || self.js_packages.iter()

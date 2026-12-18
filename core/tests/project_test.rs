@@ -134,3 +134,38 @@ fn js_workspace_packages_are_own() {
     unchecked.sort();
     assert_eq!(unchecked, ["left-pad", "lodash"], "workspace packages and self-imports are own; the excluded fixture is not");
 }
+
+/// With `"baseUrl": "."` in tsconfig.json, `import 'modules/sdk'` is the project's own `modules/sdk`: TypeScript
+/// looks there before node_modules. It must not be treated (or downloaded) as an npm package named `modules`. A
+/// folder without anything TypeScript could import (`webpack/` holding only config) doesn't hide the npm package.
+/// A `paths` alias into the project (`@components/*`) is the project's own too; one into node_modules isn't.
+#[test]
+fn ts_base_url_and_paths_imports_are_own() {
+    let dir = std::env::temp_dir().join(format!("egresslens-baseurl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in [".git", "modules/sdk", "examples", "webpack", "web/src/components/Card"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::write(dir.join("tsconfig.json"), "{\n  // comments are allowed here\n  \"compilerOptions\": { \"baseUrl\": \".\", },\n}\n").unwrap();
+    std::fs::write(dir.join("modules/sdk/index.ts"), "export function get(u: string) { return fetch(u); }\n").unwrap();
+    std::fs::write(dir.join("webpack/base.config.js"), "module.exports = {};\n").unwrap();
+    std::fs::write(dir.join("examples/run.ts"),
+        "import { get } from 'modules/sdk';\nimport { thing } from 'not-installed-pkg';\nimport webpack from 'webpack';\n\nget('x');\nthing();\nwebpack();\n").unwrap();
+    std::fs::write(dir.join("web/tsconfig.json"), r#"{ "compilerOptions": { "baseUrl": "./", "paths": {
+        "@components/*": ["src/components/*"], "lodash": ["../node_modules/lodash/index"] } } }"#).unwrap();
+    std::fs::write(dir.join("web/src/components/Card/index.tsx"), "export const Card = () => null;\n").unwrap();
+    std::fs::write(dir.join("web/src/app.tsx"),
+        "import { Card } from '@components/Card';\nimport { get } from 'lodash';\n\nCard();\nget({}, 'x');\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_egresslens"))
+        .args(["scan", dir.to_str().unwrap()])
+        .env("EGRESSLENS_CACHE", dir.join(".cache"))
+        .output()
+        .expect("run egresslens");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let deps = stdout.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|d| d["type"] == "deps").expect("a deps record");
+    let mut unchecked: Vec<&str> = deps["unchecked"].as_array().unwrap().iter().map(|u| u["name"].as_str().unwrap()).collect();
+    unchecked.sort();
+    assert_eq!(unchecked, ["lodash", "not-installed-pkg", "webpack"]);
+}
