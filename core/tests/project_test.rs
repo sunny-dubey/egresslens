@@ -59,3 +59,38 @@ fn same_size_edit_with_same_mtime_is_rescanned() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(after, ["BBBB_KEY"], "the cached facts of the old content were served");
 }
+
+/// A JS monorepo: its workspace packages, and a package importing its own name, are the project's own code,
+/// never packages "not checked". A package that is only a test fixture is not a workspace package.
+#[test]
+fn js_workspace_packages_are_own() {
+    let dir = std::env::temp_dir().join(format!("egresslens-workspace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |rel: &str, text: &str| {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(".git/HEAD", "");
+    write("package.json", r#"{"name": "acme-root", "private": true}"#);
+    write("pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n  - '!packages/fixture-*'\n");
+    write("packages/api/package.json", r#"{"name": "@acme/api"}"#);
+    write("packages/api/index.ts", "export function get(u: string) { return fetch(u); }\n");
+    write("packages/web/package.json", r#"{"name": "@acme/web"}"#);
+    write("packages/web/app.ts", "import { get } from '@acme/api';\nimport { util } from '@acme/web/util';\nimport left from 'left-pad';\nget('/a'); left(util());\n");
+    write("packages/fixture-lodash/package.json", r#"{"name": "lodash"}"#);
+    write("packages/web/more.ts", "import _ from 'lodash';\n_.get({}, 'a');\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_egresslens"))
+        .args(["scan", dir.to_str().unwrap()])
+        .env("EGRESSLENS_CACHE", dir.join(".cache"))
+        .env_remove("VIRTUAL_ENV")
+        .output()
+        .expect("run egresslens");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let deps = stdout.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|d| d["type"] == "deps").expect("a deps record");
+    let mut unchecked: Vec<&str> = deps["unchecked"].as_array().unwrap().iter().map(|u| u["name"].as_str().unwrap()).collect();
+    unchecked.sort();
+    assert_eq!(unchecked, ["left-pad", "lodash"], "workspace packages and self-imports are own; the excluded fixture is not");
+}

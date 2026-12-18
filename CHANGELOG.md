@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A monorepo's own packages are no longer "not checked".** In a JavaScript or TypeScript monorepo, packages listed in `pnpm-workspace.yaml`, the root `package.json`'s `workspaces` or `lerna.json` are the project's own code, as is a package importing its own name. On n8n the "not checked" list drops from 465 to 391 packages, and next.js, supabase-js, axios and consul's UI no longer list themselves. Scans are also faster: imports of the project's own packages no longer make a file worth parsing.
+- Fixed: the global `fetch` handed on without being called (`const send = options.fetch ?? fetch`) was only found when the file also happened to import something else that needed parsing.
+
 ## 0.4.0
 
 - **The map is now a table.** "Which parts of the code talk to what" has a row per part of your code and a column per thing it talks to, with the calls counted in each cell and related things grouped under one heading. On a real project the map's lines crossed into a tangle you had to click through; the table reads at a glance, works with the keyboard and screen readers, and clicking a number lists the exact lines. Cytoscape.js is no longer bundled, so the extension is smaller and has one dependency fewer.
