@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Installing dependencies rescans when it's done.** "Install dependencies" still only types the command into a terminal for you to run; once it finishes successfully, EgressLens now rescans by itself, and if it fails it says so with the exit code. The message names the command and says to press Enter in the terminal. Needs the terminal's shell integration (on by default for bash, zsh, fish and PowerShell); without it, the Rescan button works as before.
+
 ## 0.4.1
 
 - **Published to the VS Code Marketplace.** The publisher ID is now `SunnyDubey` (the ID `sunny-dubey` was taken there), so the extension is `SunnyDubey.egresslens` on both the VS Code Marketplace and Open VSX. Earlier versions on Open VSX under `sunny-dubey` won't update to this one; uninstall them and install `SunnyDubey.egresslens`.
