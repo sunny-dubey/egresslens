@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1
 
 - No longer marked as a preview on the VS Code Marketplace and Open VSX.
 - README: install from the VS Code Marketplace, and how to check packages that aren't installed.
