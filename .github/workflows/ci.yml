@@ -88,11 +88,11 @@ jobs:
         run: |
           if [ -z "$OVSX_PAT" ]; then echo "OVSX_PAT not set; skipping Open VSX"; exit 0; fi
           # Open VSX answers "Invalid access token" to create-namespace when the namespace already exists, so look first.
-          if [ "$(curl -s -o /dev/null -w '%{http_code}' https://open-vsx.org/api/sunny-dubey)" = "404" ]; then
-            npx --yes ovsx create-namespace sunny-dubey -p "$OVSX_PAT"
+          if [ "$(curl -s -o /dev/null -w '%{http_code}' https://open-vsx.org/api/SunnyDubey)" = "404" ]; then
+            npx --yes ovsx create-namespace SunnyDubey -p "$OVSX_PAT"
           fi
           # the token must be able to publish there; this names the real problem when it can't
-          npx --yes ovsx verify-pat sunny-dubey -p "$OVSX_PAT"
+          npx --yes ovsx verify-pat SunnyDubey -p "$OVSX_PAT"
           for f in dist/*.vsix; do
             # a rerun skips what an earlier attempt already published
             if ! out=$(npx --yes ovsx publish "$f" -p "$OVSX_PAT" 2>&1); then
