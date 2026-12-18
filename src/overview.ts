@@ -2,6 +2,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { areDepsInstalled } from './actions';
+import { banner, LanguageShare, languageColor, languageLine } from './banner';
 import { environmentFolder } from './pyenv';
 import { areaLinks, clusters, Overlap, overlaps, usage } from './insight';
 import { CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
@@ -33,7 +34,7 @@ export class Overview {
 		}
 		const panel = vscode.window.createWebviewPanel('egresslens.overview', 'EgressLens', vscode.ViewColumn.Active,
 			{ enableScripts: true, retainContextWhenHidden: false,
-				localResourceRoots: Overview.extensionUri ? ['vendor', 'hero'].map(d => vscode.Uri.joinPath(Overview.extensionUri!, 'media', d)) : [] });
+				localResourceRoots: Overview.extensionUri ? ['vendor'].map(d => vscode.Uri.joinPath(Overview.extensionUri!, 'media', d)) : [] });
 		Overview.current = new Overview(panel, model, root, project, service);
 	}
 
@@ -83,9 +84,7 @@ export class Overview {
 		this.panel.title = g ? `EgressLens: ${g.name}` : `EgressLens: ${this.project}`;
 		const nonce = [...Array(24)].map(() => Math.floor(Math.random() * 36).toString(36)).join('');
 		const web = this.panel.webview;
-		// header photo, bundled with the extension (media/hero), credited in ThirdPartyNotices.md
-		const hero = Overview.extensionUri ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'hero', 'crosswalk.jpg')).toString() : undefined;
-		const body = g ? this.servicePage(g) : this.home(groups, hero);
+		const body = g ? this.servicePage(g) : this.home(groups);
 		// the map library is bundled with the extension (media/vendor), never fetched
 		const lib = Overview.extensionUri && !g ? web.asWebviewUri(vscode.Uri.joinPath(Overview.extensionUri, 'media', 'vendor', 'cytoscape.min.js')) : undefined;
 		web.html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
@@ -95,16 +94,32 @@ export class Overview {
 	}
 
 	// ------------------------------------------------------------------ home
-	private home(groups: ServiceGroup[], hero?: string): string {
+	/** The project's files by language: from the finished scan, or while scanning from the files reported so far. */
+	private languages(): LanguageShare[] {
+		if (this.model.stats?.languages?.length) {
+			return this.model.stats.languages;
+		}
+		const n = new Map<string, number>();
+		for (const f of this.model.allFiles()) {
+			const lang = f.lang === 'tsx' ? 'typescript' : f.lang;
+			n.set(lang, (n.get(lang) ?? 0) + 1);
+		}
+		return [...n.entries()].map(([name, files]) => ({ name, files })).sort((a, b) => b.files - a.files || a.name.localeCompare(b.name));
+	}
+
+	private home(groups: ServiceGroup[]): string {
 		const m = this.model;
 		const named = groups.filter(x => x.named);
 		const env = m.envVars();
 		const keys = env.filter(mustSet);
 		const out: string[] = [];
-		if (hero) {
-			out.push(`<div class="hero"><img src="${esc(hero)}" alt=""></div>`);
-		}
+		const langs = this.languages();
+		out.push(`<div class="hero">${banner(this.project, langs, named.length)}</div>`);
 		out.push(`<header><h1>What <span class="proj">${esc(this.project)}</span> talks to</h1>`);
+		const line = languageLine(langs);
+		if (line.length) {
+			out.push(`<p class="langs">${line.map(l => `<span class="lang"><span class="dot ${languageColor(l.name)}"></span>${esc(l.text)}</span>`).join('')}</p>`);
+		}
 		if (m.scanning && !groups.length) {
 			out.push('<p class="lede">Scanning…</p></header>');
 			return out.join('');
@@ -485,8 +500,39 @@ export class Overview {
 const CSS = `
 body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background);
   padding: 8px 28px 40px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
-.hero { position: relative; height: 170px; margin: 12px 0 -28px; border-radius: 8px; overflow: hidden; }
-.hero img { width: 100%; height: 100%; object-fit: cover; object-position: center 35%; display: block; }
+.hero { position: relative; height: 150px; margin: 12px 0 -30px; border-radius: 8px; overflow: hidden;
+  background: linear-gradient(110deg, var(--vscode-textCodeBlock-background, rgba(128,128,128,.12)), var(--vscode-editor-background)); }
+.hero svg { width: 100%; height: 100%; display: block; }
+.hero .edge { fill: none; stroke: var(--vscode-foreground); stroke-opacity: .14; stroke-width: 1.2; }
+.hero .tile { opacity: .75; } .hero .node { opacity: .85; }
+.hero .body { opacity: .9; } .hero .spot { opacity: .9; }
+.hero .eye { fill: var(--vscode-editor-background, #1e1e1e); }
+.hero .tongue { fill: none; stroke: var(--vscode-charts-red, #f14c4c); stroke-width: 1.6; stroke-linecap: round; }
+.hero .lane { stroke: var(--vscode-foreground); stroke-opacity: .18; stroke-width: 2; }
+.hero .streak { stroke: var(--vscode-foreground); stroke-width: 1.5; stroke-linecap: round; }
+.hero .chev { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke: var(--vscode-charts-green, #89d185); opacity: .7; }
+.hero .node.faint { opacity: .35; }
+.hero .mark { position: absolute; right: 0; top: 0; bottom: 0; padding: 22px 32px 0 72px; text-align: right; pointer-events: none;
+  /* the header's gradient ends in the editor colour on the right: fading into it lets a narrow panel's drawing slide under the name */
+  background: linear-gradient(to right, transparent, var(--vscode-editor-background) 60px); }
+.hero .mark .name { display: block; font-family: var(--vscode-font-family); font-size: 60px; font-weight: 800; font-style: italic;
+  letter-spacing: -.02em; line-height: 1.05; padding: 0 6px 4px 0; color: var(--vscode-foreground);
+  background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.hero .mark .ext { display: block; margin-top: 2px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px;
+  letter-spacing: .25em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
+.g-python { background-image: linear-gradient(100deg, var(--vscode-charts-blue, #3794ff) 15%, var(--vscode-charts-yellow, #cca700) 90%); }
+.g-go { background-image: linear-gradient(100deg, var(--vscode-charts-green, #89d185) 10%, var(--vscode-charts-blue, #3794ff) 95%); }
+.g-typescript { background-image: linear-gradient(100deg, var(--vscode-charts-purple, #b180d7) 10%, var(--vscode-charts-blue, #3794ff) 95%); }
+.g-javascript { background-image: linear-gradient(100deg, var(--vscode-charts-yellow, #cca700) 10%, var(--vscode-charts-orange, #d18616) 95%); }
+@media (max-width: 700px) { .hero .mark .name { font-size: 40px; } .hero .mark { padding: 16px 18px 0 56px; } }
+.k-blue { fill: var(--vscode-charts-blue, #3794ff); background: var(--vscode-charts-blue, #3794ff); }
+.k-yellow { fill: var(--vscode-charts-yellow, #cca700); background: var(--vscode-charts-yellow, #cca700); }
+.k-green { fill: var(--vscode-charts-green, #89d185); background: var(--vscode-charts-green, #89d185); }
+.k-purple { fill: var(--vscode-charts-purple, #b180d7); background: var(--vscode-charts-purple, #b180d7); }
+.k-orange { fill: var(--vscode-charts-orange, #d18616); background: var(--vscode-charts-orange, #d18616); }
+.k-grey { fill: var(--vscode-descriptionForeground, #999); background: var(--vscode-descriptionForeground, #999); }
+.langs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 6px; font-size: .92em; color: var(--vscode-descriptionForeground); }
+.langs .dot { margin-right: 6px; }
 .hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 45%, var(--vscode-editor-background)); }
 header { position: relative; }
 h1 { font-size: 1.7em; font-weight: 600; margin: 18px 0 4px; display: flex; align-items: center; gap: 10px; }

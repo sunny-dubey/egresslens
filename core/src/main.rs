@@ -3,7 +3,7 @@
 //! Prints one JSON object per line, as results are ready:
 //!   {"type":"file", "path", "lang", "calls":[...], "env":[...]}     files with findings
 //!   {"type":"deps", "packages":[...], "unchecked":[...], "fetched":[...], "python_site":[...]}
-//!   {"type":"done", ...stats}
+//!   {"type":"done", "languages":[{"name","files"}...], ...stats}
 //!
 //! No list of services: a call is network if it reaches one of the language's built-in outbound
 //! network functions, directly or through the package code it calls (graph.rs, deps.rs).
@@ -432,8 +432,16 @@ fn main() {
         }
         let _ = std::fs::write(p, serde_json::to_vec(&Cache { version: CACHE_VERSION.into(), files: files_map }).unwrap());
     }
+    // the project's language mix (all its files, not just this run's): most files first, ties by name
+    let mut langs: HashMap<&str, usize> = HashMap::new();
+    for (_, lang) in &all_files {
+        *langs.entry(if *lang == Lang::Tsx { Lang::TypeScript.name() } else { lang.name() }).or_default() += 1;
+    }
+    let mut langs: Vec<(&str, usize)> = langs.into_iter().collect();
+    langs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let done = serde_json::json!({
-        "type": "done", "files": files.len(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
+        "type": "done", "files": files.len(),
+        "languages": langs.iter().map(|(name, n)| serde_json::json!({"name": name, "files": n})).collect::<Vec<_>>(), "parsed": parsed.into_inner(), "prefiltered": prefiltered.into_inner(),
         "cached": cached.into_inner(), "skipped_large": large.into_inner(), "ms": t0.elapsed().as_millis() as u64,
         "deps_ms": deps_ms, "deps_packages": n_packages, "deps_scanned": resolver.scanned, "deps_unchecked": unchecked.len(),
     });

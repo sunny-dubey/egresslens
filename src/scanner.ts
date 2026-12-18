@@ -93,7 +93,7 @@ export class Scanner {
 				}
 			};
 			readline.createInterface({ input: proc.stdout! }).on('line', line => {
-				let msg: (FileResult & { type: string }) | { type: 'done'; files: number; parsed: number; ms: number };
+				let msg: (FileResult & { type: string }) | { type: 'done'; files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] };
 				try {
 					msg = JSON.parse(line);
 				} catch {
@@ -108,8 +108,8 @@ export class Scanner {
 					}
 					refresh();
 				} else if (msg.type === 'done' && extra.length === 0) {
-					const d = msg as { files: number; parsed: number; ms: number };
-					this.model.stats = { files: d.files, parsed: d.parsed, ms: d.ms };
+					const d = msg as { files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] };
+					this.model.stats = { files: d.files, parsed: d.parsed, ms: d.ms, languages: d.languages };
 					this.log.appendLine(`scanned ${d.files} files (${d.parsed} parsed) in ${d.ms} ms`);
 				}
 			});

@@ -182,7 +182,8 @@ export class Model {
 	private files = new Map<string, FileResult>();
 	private readonly changed = new vscode.EventEmitter<void>();
 	readonly onDidChange = this.changed.event;
-	stats: { files: number; parsed: number; ms: number } | undefined;
+	/** languages: every file of the project by language (typescript includes tsx), most files first */
+	stats: { files: number; parsed: number; ms: number; languages?: { name: string; files: number }[] } | undefined;
 	scanning = false;
 	/** names from .env.example-style files; undefined if the project has none */
 	documented: Set<string> | undefined;
