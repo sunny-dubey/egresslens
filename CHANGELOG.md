@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Getting started.** The overview opens with a short checklist: install dependencies or download package source if some packages couldn't be checked, set the required keys, and the first file to read. The packages that weren't checked are listed in that step, so the install and download buttons appear only once.
+
 ## 0.3.1
 
 - The Marketplace and Extensions view now show the overview screenshot and badges in the README.

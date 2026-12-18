@@ -124,9 +124,6 @@ export class Overview {
 		if (checklist) {
 			out.push(checklist);
 		}
-		if (m.unchecked.length) {
-			out.push(this.uncheckedBox(depsInstalled));
-		}
 		if (groups.length) {
 			out.push('<section><h2>Map</h2><p class="hint">Your code on the left, what it talks to on the right. Boxes group things that '
 				+ 'belong together. Scroll to zoom, drag to move; click a box to zoom onto it, click anything to see what it\'s connected to.</p>');
@@ -157,35 +154,35 @@ export class Overview {
 				+ `<div class="sub">${esc(o.reason)}</div></li>`).join('') + '</ul>';
 	}
 
-	private uncheckedBox(depsInstalled: boolean): string {
-		const u = this.model.unchecked;
-		const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ');
-		if (depsInstalled) {
-			return `<section class="warn"><h2>${plural(u.length, 'package')} not checked</h2>
-<p>Dependencies are installed, but EgressLens can't read their source (possibly compiled or in a non-standard location): ${names}${u.length > 12 ? ' …' : ''}</p>
-<div class="actions"><button data-cmd="fetch">Download source to check</button></div>
-<p class="hint">Downloading fetches only the packages EgressLens needs to inspect; nothing is installed or run.</p></section>`;
-		}
-		return `<section class="warn"><h2>${plural(u.length, 'package')} not checked</h2>
-<p>They are imported, but their source isn't on disk, so EgressLens can't tell if they talk to the network: ${names}${u.length > 12 ? ' …' : ''}</p>
-<div class="actions"><button data-cmd="install">Install dependencies</button>
-<button class="secondary" data-cmd="fetch">Download source to check</button></div>
-<p class="hint">Installing types the usual command into a terminal for you to run. Downloading only reads the packages; nothing is installed or run.</p></section>`;
+	/** Files ranked by how many services they touch, then by calls: the integration points a newcomer should read first. */
+	private readingOrder(): { path: string; line: number; calls: number; services: string[] }[] {
+		return this.model.allFiles().map(f => {
+			const all = this.model.callsIn(f.path);
+			const calls = all.filter(c => c.kind === 'call');
+			return { path: f.path, line: calls[0]?.line ?? 1, calls: calls.length, services: [...new Set(all.map(c => c.service))] };
+		}).filter(x => x.calls)
+			.sort((a, b) => b.services.length - a.services.length || b.calls - a.calls || a.path.localeCompare(b.path));
 	}
 
 	private gettingStarted(env: EnvVar[], depsInstalled: boolean): string {
 		const m = this.model;
 		const items: string[] = [];
 
-		// step 1: unchecked packages
-		if (m.unchecked.length) {
-			if (!depsInstalled) {
-				items.push(`<li><strong>Install dependencies</strong> — ${plural(m.unchecked.length, 'package')} can't be checked until their source is on disk.`
-					+ ` <button data-cmd="install">Install</button></li>`);
-			} else {
-				items.push(`<li><strong>Download package source</strong> — ${plural(m.unchecked.length, 'package')} installed but their source isn't readable.`
-					+ ` <button class="secondary" data-cmd="fetch">Download</button></li>`);
-			}
+		// step 1: packages whose source couldn't be read, so the findings are incomplete until they are
+		const u = m.unchecked;
+		if (u.length) {
+			const names = u.slice(0, 12).map(x => `<code>${esc(x.name)}</code>`).join(' ') + (u.length > 12 ? `, and ${u.length - 12} more` : '');
+			items.push(depsInstalled
+				? `<li class="warn"><strong>Download package source</strong>: ${plural(u.length, 'package is', 'packages are')} installed, but EgressLens can't read `
+					+ `their source (possibly compiled or in a non-standard location), so it can't tell if they talk to the network: ${names}`
+					+ '<div class="actions"><button data-cmd="fetch">Download source to check</button></div>'
+					+ '<p class="hint">Downloading fetches only the packages EgressLens needs to inspect; nothing is installed or run.</p></li>'
+				: `<li class="warn"><strong>Install dependencies</strong>: ${plural(u.length, 'package is', 'packages are')} imported, but their source isn't `
+					+ `on disk, so EgressLens can't tell if they talk to the network: ${names}`
+					+ '<div class="actions"><button data-cmd="install">Install dependencies</button>'
+					+ '<button class="secondary" data-cmd="fetch">Download source to check</button></div>'
+					+ '<p class="hint">Installing types the usual command into a terminal for you to run. Downloading only reads the packages; '
+					+ 'nothing is installed or run.</p></li>');
 		}
 
 		// step 2: required env vars
@@ -197,14 +194,11 @@ export class Overview {
 		}
 
 		// step 3: best file to start reading
-		const top = m.allFiles()
-			.map(f => ({ f, calls: m.callsIn(f.path).filter(c => c.kind === 'call'), svcs: new Set(m.callsIn(f.path).map(c => c.service)) }))
-			.filter(x => x.calls.length)
-			.sort((a, b) => b.svcs.size - a.svcs.size || b.calls.length - a.calls.length)[0];
+		const top = this.readingOrder()[0];
 		if (top) {
 			items.push(`<li><strong>Start reading</strong> at`
-				+ ` <a href="#" data-file="${esc(top.f.path)}" data-line="${top.calls[0].line}">${esc(top.f.path)}</a>`
-				+ ` — touches ${plural(top.svcs.size, 'service')}</li>`);
+				+ ` <a href="#" data-file="${esc(top.path)}" data-line="${top.line}">${esc(top.path)}</a>`
+				+ `: it touches ${plural(top.services.length, 'service')}. More under "Where to start reading" below.</li>`);
 		}
 
 		if (!items.length) {
@@ -338,7 +332,6 @@ export class Overview {
 	}
 
 	private keys(env: EnvVar[]): string {
-		// keys for what the code talks to first: those are the ones a newcomer has to go and get
 		// secrets and addresses with no default: what a newcomer has to go and get. Keys for what the code talks to first.
 		const required = env.filter(mustSet).sort((a, b) => Number(!!b.service) - Number(!!a.service)
 			|| Number(b.kind === 'secret') - Number(a.kind === 'secret') || a.name.localeCompare(b.name));
@@ -363,14 +356,13 @@ export class Overview {
 	}
 
 	private startHere(): string {
-		const files = this.model.allFiles().map(f => ({ f, calls: this.model.callsIn(f.path).filter(c => c.kind === 'call'), services: new Set(this.model.callsIn(f.path).map(c => c.service)) }))
-			.filter(x => x.calls.length).sort((a, b) => b.services.size - a.services.size || b.calls.length - a.calls.length).slice(0, 8);
+		const files = this.readingOrder().slice(0, 8);
 		if (!files.length) {
 			return '<p class="hint">No network calls yet.</p>';
 		}
 		return '<p class="hint">The files that touch the most services: the integration points of this codebase.</p><table class="list">'
-			+ files.map(x => `<tr><td><a href="#" data-file="${esc(x.f.path)}" data-line="${x.calls[0].line}">${esc(x.f.path)}</a>`
-				+ `<div class="sub">${[...x.services].slice(0, 5).map(esc).join(', ')}</div></td><td class="num">${plural(x.calls.length, 'call')}</td></tr>`).join('')
+			+ files.map(x => `<tr><td><a href="#" data-file="${esc(x.path)}" data-line="${x.line}">${esc(x.path)}</a>`
+				+ `<div class="sub">${x.services.slice(0, 5).map(esc).join(', ')}</div></td><td class="num">${plural(x.calls, 'call')}</td></tr>`).join('')
 			+ '</table>';
 	}
 
@@ -524,7 +516,8 @@ nav { margin-top: 12px; }
 ol.checklist { padding-left: 24px; margin: 6px 0 0; }
 ol.checklist li { padding: 7px 0; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.2)); }
 ol.checklist li:last-child { border-bottom: none; }
-ol.checklist button { margin-left: 8px; vertical-align: baseline; }
+ol.checklist li.warn { padding: 7px 12px; margin: 4px 0; border-bottom: none; }
+ol.checklist .actions { margin: 6px 0 2px; }
 `;
 
 const SCRIPT = `
