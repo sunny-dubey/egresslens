@@ -134,3 +134,29 @@ fn js_workspace_packages_are_own() {
     unchecked.sort();
     assert_eq!(unchecked, ["left-pad", "lodash"], "workspace packages and self-imports are own; the excluded fixture is not");
 }
+
+/// With `"baseUrl": "."` in tsconfig.json, `import 'modules/sdk/x'` is the project's own `modules/` folder:
+/// TypeScript looks there before node_modules. It must not be treated (or downloaded) as an npm package named `modules`.
+#[test]
+fn ts_base_url_imports_are_own() {
+    let dir = std::env::temp_dir().join(format!("egresslens-baseurl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::create_dir_all(dir.join("modules/sdk")).unwrap();
+    std::fs::create_dir_all(dir.join("examples")).unwrap();
+    std::fs::write(dir.join("tsconfig.json"), "{\n  // comments are allowed here\n  \"compilerOptions\": { \"baseUrl\": \".\" }\n}\n").unwrap();
+    std::fs::write(dir.join("modules/sdk/index.ts"), "export function get(u: string) { return fetch(u); }\n").unwrap();
+    std::fs::write(dir.join("examples/run.ts"),
+        "import { get } from 'modules/sdk';\nimport { thing } from 'not-installed-pkg';\n\nget('x');\nthing();\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_egresslens"))
+        .args(["scan", dir.to_str().unwrap()])
+        .env("EGRESSLENS_CACHE", dir.join(".cache"))
+        .output()
+        .expect("run egresslens");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let deps = stdout.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|d| d["type"] == "deps").expect("a deps record");
+    let unchecked: Vec<&str> = deps["unchecked"].as_array().unwrap().iter().map(|u| u["name"].as_str().unwrap()).collect();
+    assert_eq!(unchecked, ["not-installed-pkg"], "modules/ is the project's own folder");
+}

@@ -63,6 +63,9 @@ pub struct Project {
     /// every package.json in the project: (its folder, relative to the root; its name). A package importing its own
     /// name (`import x from 'axios'` inside axios) is importing itself.
     pub js_packages: Vec<(String, String)>,
+    /// tsconfig/jsconfig `baseUrl`s: (the folder whose files it applies to, relative to the root; the names found in
+    /// the baseUrl folder). With `"baseUrl": "."`, `import 'modules/sdk'` is the project's `modules/` folder, not npm.
+    pub js_base: Vec<(String, HashSet<String>)>,
 }
 
 impl Project {
@@ -73,6 +76,13 @@ impl Project {
             Lang::Go => self.go_modules.iter().any(|m| spec == m || spec.starts_with(&format!("{m}/"))),
             _ => {
                 if spec.starts_with('.') || spec.starts_with('/') || spec.starts_with("@/") || spec.starts_with("~/") || spec.starts_with('#') {
+                    return true;
+                }
+                // TypeScript looks a bare import up under the baseUrl first: the deepest config that covers this file
+                let top = spec.split('/').next().unwrap_or("");
+                let base = self.js_base.iter().filter(|(scope, _)| scope.is_empty() || file.starts_with(&format!("{scope}/")))
+                    .max_by_key(|(scope, _)| scope.len());
+                if base.is_some_and(|(_, names)| names.contains(top)) {
                     return true;
                 }
                 let pkg = graph::package_of(lang, spec);

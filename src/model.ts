@@ -85,6 +85,10 @@ export interface DepsMessage {
 	python_site?: string[];
 	/** a first look from the installed packages only: the unchecked ones are being downloaded, and another deps message follows */
 	downloading?: boolean;
+	/** the scan downloaded the source of packages that weren't installed */
+	fetch?: boolean;
+	/** some packages weren't downloaded because of the per-scan limit: the most-used ones were */
+	fetch_limited?: boolean;
 }
 
 /** An imported package that couldn't be checked; ecosystem is pypi, npm or go. */
@@ -197,6 +201,9 @@ export class Model {
 	pythonSite: string[] = [];
 	python: PythonEnvInfo = { canSelect: false };
 	fetched: string[] = [];
+	/** this scan downloaded missing packages; fetchLimited: it stopped at the per-scan limit */
+	fetchOn = false;
+	fetchLimited = false;
 	/** narrows the services view: matched against names, categories, packages and file paths */
 	filter = '';
 	private transportCache: Set<string> | undefined;
@@ -209,6 +216,8 @@ export class Model {
 		this.pythonSite = msg.python_site ?? [];
 		this.manifests = msg.manifests ?? [];
 		this.fetched = msg.fetched ?? [];
+		this.fetchOn = msg.fetch === true;
+		this.fetchLimited = msg.fetch_limited === true;
 	}
 
 	clear(): void {

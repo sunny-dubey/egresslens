@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Downloading packages checks the ones the project uses most.** With `egresslens.fetchPackages`, the packages the project imports are now downloaded first, most-called first and several at a time, before their own dependencies. Before, a large project could use up the download limit on dependencies of dependencies, leaving its main packages unchecked: on one large TypeScript monorepo, packages still unchecked went from 152 to 3. When the limit is reached, the overview says so and offers Rescan to continue. Packages that couldn't be downloaded are no longer offered a download again.
+- **The locked versions are downloaded.** Versions now come from `yarn.lock` and `pnpm-lock.yaml` as well as `package-lock.json`, instead of the latest release. npm aliases (`"io-ts": "npm:@bitgo-forks/io-ts@2.1.4"`) download the package they stand for.
+- Fixed: with `"baseUrl"` in `tsconfig.json` or `jsconfig.json`, an import like `modules/sdk` is the project's own folder. It was taken for an npm package (and downloaded from npm).
+
 ## 0.5.1
 
 - No longer marked as a preview on the VS Code Marketplace and Open VSX.

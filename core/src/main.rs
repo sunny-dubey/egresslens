@@ -174,7 +174,49 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
         }
     }
     let (js_workspace, js_packages) = js_packages(root);
-    Project { local_roots, go_modules, local_names, js_workspace, js_packages }
+    let js_base = js_base_urls(root);
+    Project { local_roots, go_modules, local_names, js_workspace, js_packages, js_base }
+}
+
+/// Every tsconfig.json / jsconfig.json that sets `baseUrl`: (its folder, relative to the root; the folders and
+/// script files directly inside the baseUrl, which bare imports resolve to before node_modules). The config is
+/// JSON with comments, so only the one key is read.
+fn js_base_urls(root: &Path) -> Vec<(String, HashSet<String>)> {
+    let key = regex::Regex::new(r#""baseUrl"\s*:\s*"([^"]*)""#).unwrap();
+    let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(8)).sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false) && SKIP_DIRS.contains(&e.file_name().to_str().unwrap_or(""))))
+        .build();
+    let mut out = vec![];
+    for e in walker.flatten() {
+        let n = e.file_name().to_str().unwrap_or("");
+        if n != "tsconfig.json" && n != "jsconfig.json" {
+            continue;
+        }
+        let Some(dir) = e.path().parent() else { continue };
+        let Some(base) = std::fs::read_to_string(e.path()).ok().and_then(|t| key.captures(&t).map(|c| c[1].to_string())) else { continue };
+        let Ok(base_dir) = dir.join(&base).canonicalize() else { continue };
+        let Ok(real_root) = root.canonicalize() else { continue };
+        if !base_dir.starts_with(&real_root) {
+            continue; // a baseUrl outside the project can't name the project's own code
+        }
+        let mut names = HashSet::new();
+        for f in std::fs::read_dir(&base_dir).into_iter().flatten().flatten() {
+            let Some(name) = f.file_name().to_str().map(|s| s.to_string()) else { continue };
+            if name.starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            if f.path().is_dir() {
+                names.insert(name);
+            } else if let Some((stem, ext)) = name.rsplit_once('.') {
+                if ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].contains(&ext) {
+                    names.insert(stem.trim_end_matches(".d").to_string());
+                }
+            }
+        }
+        let scope = dir.strip_prefix(root).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        out.push((scope, names));
+    }
+    out
 }
 
 /// The project's npm packages: the names of its workspace packages, and every package.json's (folder, name).
@@ -416,7 +458,12 @@ fn main() {
     let mut n_unchecked = 0;
     let mut entries = entries;
     let mut facts: Vec<(String, Lang, CacheEntry)> = vec![];
+    // the packages the preview pass couldn't check, most-called first: what the fetch pass downloads first
+    let mut wanted: Vec<(String, &'static str)> = vec![];
     for (pass, fetcher) in passes.into_iter().enumerate() {
+        if let Some(f) = &fetcher {
+            f.prefetch(&wanted);
+        }
         let preview = pass + 1 < n_passes;
         // ---------------------------------------------------------------- phase 2: packages
         let t_deps = Instant::now();
@@ -534,14 +581,25 @@ fn main() {
         let mut unchecked: Vec<((String, &str), usize)> = unchecked.into_iter().collect();
         unchecked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         n_unchecked = unchecked.len();
+        wanted = unchecked.iter().map(|((n, eco), _)| (n.clone(), *eco)).collect();
         deps_scanned += resolver.scanned;
-        let fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+        // downloads run in parallel, so the log is in no particular order: sorted, for the same output every time
+        let mut fetched: Vec<String> = resolver.fetcher.as_ref().map(|f| f.log.lock().unwrap().clone()).unwrap_or_default();
+        fetched.sort();
+        let fetch_limited = resolver.fetcher.as_ref().is_some_and(|f| f.limited.load(Ordering::Relaxed));
         let manifests: Vec<&str> = ["package.json", "requirements.txt", "pyproject.toml", "go.mod", "Pipfile", "poetry.lock", "uv.lock"]
             .into_iter().filter(|m| root.join(m).is_file()).collect();
         let mut deps_msg = serde_json::json!({"type": "deps", "packages": packages, "fetched": fetched, "manifests": manifests,
             "unchecked": unchecked.iter().map(|((n, eco), c)| serde_json::json!({"name": n, "ecosystem": eco, "calls": c})).collect::<Vec<_>>(),
             // where Python packages were read from, so the extension can say which environment it used
             "python_site": resolver.env.python_sites().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()});
+        if resolver.fetcher.is_some() {
+            deps_msg["fetch"] = true.into(); // missing packages were downloaded (or already in the download cache)
+        }
+        if fetch_limited {
+            // some packages weren't downloaded: the most-called were, and the rest are still listed as not checked
+            deps_msg["fetch_limited"] = true.into();
+        }
         if preview {
             // the packages not checked yet are being downloaded now; a later deps message replaces this one
             deps_msg["downloading"] = true.into();
