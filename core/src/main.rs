@@ -164,7 +164,7 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
         }
     }
     let mut go_modules = vec![];
-    for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).build().flatten() {
+    for e in ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(4)).sort_by_file_name(|a, b| a.cmp(b)).build().flatten() {
         if e.file_name() == "go.mod" {
             if let Ok(t) = std::fs::read_to_string(e.path()) {
                 if let Some(line) = t.lines().find(|l| l.trim_start().starts_with("module ")) {
