@@ -42,7 +42,7 @@ pub const SEEDS: &[&str] = &[
     r"^<global>\.(fetch|WebSocket|XMLHttpRequest|EventSource|sendBeacon)$",
 ];
 
-pub const SEED_TOKENS: &[&str] = &["fetch(", "WebSocket(", "XMLHttpRequest", "EventSource(", "sendBeacon", "'http'", "\"http\"", "'https'",
+pub const SEED_TOKENS: &[&str] = &[/* also `fetch` handed on without a call: `const send = opts.fetch ?? fetch` */ "fetch", "WebSocket(", "XMLHttpRequest", "EventSource(", "sendBeacon", "'http'", "\"http\"", "'https'",
                                    "\"https\"", "'node:http", "\"node:http", "'net'", "\"net\"", "'node:net'", "\"node:net\"", "'tls'",
                                    "\"tls\"", "'http2'", "\"http2\"", "'dgram'", "\"dgram\""];
 
