@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { areDepsInstalled } from './actions';
 import { banner, LanguageShare, languageColor, languageLine } from './banner';
 import { environmentFolder } from './pyenv';
-import { areaOf, Cluster, clusters, Overlap, overlaps, usage } from './insight';
+import { areaOf, Cluster, clusters, Overlap, overlaps, shortSymbol, usage } from './insight';
 import { CallSite, CATEGORY_ORDER, CATEGORY_TEXT, CONFIG, ENV_KIND_LABEL, EnvVar, mustSet, HTTP, INTERNAL, Located, Model, PACKAGE, RUNTIME, ServiceGroup } from './model';
 import { VIA_TEXT } from './views';
 
@@ -13,6 +13,14 @@ const COLORS: Record<string, string> = { [PACKAGE]: 'c-pkg', [HTTP]: 'c-http', [
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!));
 const plural = (n: number, w: string, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+
+/** Test code by the usual conventions of Python, Go and JS/TS: a test folder, or a test file's name. */
+export function isTestPath(file: string): boolean {
+	const parts = file.split('/');
+	const name = parts[parts.length - 1];
+	return parts.slice(0, -1).some(d => /^(tests?|testdata|testing|unittests?|__tests__|specs?|fixtures?|e2e|mocks?)$/i.test(d))
+		|| /(_test\.(go|py)|^test_.*\.py|^conftest\.py|\.(test|spec)\.[cm]?[jt]sx?)$/.test(name);
+}
 
 /** what clicking a cell of the connections table lists: the lines behind its number */
 interface CellInfo {
@@ -140,10 +148,9 @@ export class Overview {
 		out.push('<div class="actions">'
 			+ '<button data-cmd="notes">Copy onboarding notes</button>'
 			+ '<button class="secondary" data-cmd="brief">Export stack brief</button>'
-			+ '<button class="secondary" data-cmd="scan">Rescan</button>'
 			+ '</div>');
 		if (m.stats) {
-			out.push(`<p class="meta">${plural(m.stats.files, 'file')} scanned in ${m.stats.ms} ms${m.scanning ? ' · scanning…' : ''}</p>`);
+			out.push(`<p class="meta">${plural(m.stats.files, 'file')} scanned in ${m.stats.ms} ms${m.scanning ? ' · scanning…' : ' · <a href="#" data-cmd="scan">Rescan</a>'}</p>`);
 		}
 		out.push(this.pythonLine());
 		out.push('</header>');
@@ -181,7 +188,10 @@ export class Overview {
 	/** Which Python environment packages were read from, so "not checked" can be understood (and fixed if it's the wrong one). */
 	private pythonLine(): string {
 		const m = this.model;
-		if (!m.usesPython() || (m.scanning && !m.stats)) {
+		// a pyproject.toml for linters doesn't make a Go project's Python environment worth a line: only Python code or
+		// Python packages left unchecked do
+		const python = m.allFiles().some(f => f.lang === 'python') || m.unchecked.some(u => u.ecosystem === 'pypi');
+		if (!python || (m.scanning && !m.stats)) {
 			return '';
 		}
 		const change = m.python.canSelect ? ` · <a href="#" data-cmd="pickEnv">${m.pythonSite.length ? 'Change' : 'Select'}</a>` : '';
@@ -198,14 +208,17 @@ export class Overview {
 		return `<p class="meta envline">Python packages read from ${folders.join(' and ')}${change}</p>`;
 	}
 
-	/** Files ranked by how many services they touch, then by calls: the integration points a newcomer should read first. */
+	/**
+	 * Files ranked by how many services they touch, then by calls: the integration points a newcomer should read first.
+	 * Tests and fixtures come after the code they test, however busy: a fixture loader is not where to start.
+	 */
 	private readingOrder(): { path: string; line: number; calls: number; services: string[] }[] {
 		return this.model.allFiles().map(f => {
 			const all = this.model.callsIn(f.path);
 			const calls = all.filter(c => c.kind === 'call');
-			return { path: f.path, line: calls[0]?.line ?? 1, calls: calls.length, services: [...new Set(all.map(c => c.service))] };
+			return { path: f.path, line: calls[0]?.line ?? 1, calls: calls.length, services: [...new Set(all.map(c => c.service))], test: isTestPath(f.path) };
 		}).filter(x => x.calls)
-			.sort((a, b) => b.services.length - a.services.length || b.calls - a.calls || a.path.localeCompare(b.path));
+			.sort((a, b) => Number(a.test) - Number(b.test) || b.services.length - a.services.length || b.calls - a.calls || a.path.localeCompare(b.path));
 	}
 
 	private gettingStarted(env: EnvVar[], depsInstalled: boolean): string {
@@ -342,6 +355,7 @@ export class Overview {
 		const rest = areas.slice(MAX_ROWS);
 		const rows: { label: string; areas: string[] }[] = [...shown.map(a => ({ label: a, areas: [a] })),
 			...(rest.length ? [{ label: `${plural(rest.length, 'other part')}`, areas: rest }] : [])];
+		const total = (r: { areas: string[] }) => r.areas.reduce((t, a) => t + (areaTotal.get(a) ?? 0), 0);
 
 		const info: CellInfo[] = [];
 		const head: string[] = [];
@@ -353,13 +367,16 @@ export class Overview {
 					j++;
 				}
 				const c = cols[i].cluster;
-				const tight = !!cols[j + 1]?.cluster;
+				// the heading runs on over the columns after its group, so cut it short if it would reach the next group's
+				// heading, with a gap between them: about 7.2px a character against 34px a column
+				const next = cols.findIndex((x, k) => k > j && !!x.cluster);
+				const tight = next >= 0 && (next - i) * 34 < (c?.name.length ?? 0) * 7.2 + 14;
 				grp.push(c ? `<th class="grp${tight ? ' tight' : ''}" colspan="${j - i + 1}" title="${esc(`${c.name}: ${c.why}`)}"><div>${esc(c.name)}</div></th>` : '<th></th>');
 				i = j + 1;
 			}
 			head.push(grp.join('') + '</tr>');
 		}
-		head.push('<tr><th class="corner" scope="col">Part of your code</th>' + cols.map(c => `<th class="col" scope="col">${c.service
+		head.push('<tr><th class="corner" scope="col"><div class="rh"><span>Part of your code</span><span class="total">in all</span></div></th>' + cols.map(c => `<th class="col" scope="col">${c.service
 			? `<a href="#" data-service="${esc(c.service)}" title="${esc(c.title)}"><span class="dot ${COLORS[c.category!] ?? COLORS[RUNTIME]}"></span>${esc(c.label)}</a>`
 			: `<span title="${esc(c.title)}">${esc(c.label)}</span>`}</th>`).join('') + '</tr>');
 		const body = rows.map(r => {
@@ -372,12 +389,13 @@ export class Overview {
 				const sites = parts.flatMap(p => p.sites).sort((a, b) => a.file.localeCompare(b.file) || a.item.line - b.item.line);
 				info.push({ row: r.label, col: col.label, service: col.service, calls, setup, files: new Set(sites.map(x => x.file)).size,
 					sites: sites.slice(0, CELL_SITES).map(x => ({ f: x.file, l: x.item.line, k: x.item.kind === 'call' ? 'c' : 's', s: x.item.service,
-						y: x.item.symbol.split(/[./]/).slice(-3).join('.') })) });
+						y: shortSymbol(x.item.symbol) })) });
 				const lv = calls >= 10 ? 3 : calls >= 3 ? 2 : calls ? 1 : 0;
 				const label = `${r.label} to ${col.label}: ${calls ? plural(calls, 'call') : ''}${calls && setup ? ', ' : ''}${setup ? plural(setup, 'client setup') : ''}`;
 				return `<td><button class="cell lv${lv}" data-cell="${info.length - 1}" aria-label="${esc(label)}" title="${esc(label)}">${calls || '⚙'}</button></td>`;
 			});
-			return `<tr><th scope="row" title="${esc(r.areas.join(', '))}">${esc(r.label)}</th>${tds.join('')}</tr>`;
+			const n = total(r);
+			return `<tr><th scope="row" title="${esc(`${r.areas.join(', ')}: ${plural(n, 'place')} in all`)}"><div class="rh"><span>${esc(r.label)}</span><span class="total">${n}</span></div></th>${tds.join('')}</tr>`;
 		});
 		const json = JSON.stringify(info).replace(/</g, '\\u003c');
 		return '<section><h2>Which parts of the code talk to what</h2>'
@@ -390,14 +408,40 @@ export class Overview {
 			+ `<script type="application/json" id="cells">${json}</script></section>`;
 	}
 
+	/**
+	 * Named destinations first, each with what it is; addresses from configuration and decided at runtime folded into
+	 * a group each, explained once, since on a large project there are hundreds of them and their names say it all.
+	 */
 	private serviceList(groups: ServiceGroup[]): string {
 		if (!groups.length) {
 			return '<p class="hint">Nothing yet.</p>';
 		}
-		const rows = groups.map(x => `<tr><td><a href="#" data-service="${esc(x.name)}"><span class="dot ${COLORS[x.category] ?? COLORS[RUNTIME]}"></span>${esc(x.name)}</a>`
-			+ `<div class="sub">${esc(x.about)}</div>${this.usedFor(x)}</td>`
-			+ `<td class="num">${x.calls ? plural(x.calls, 'call') : 'setup'}</td><td class="num">${plural(x.files.length, 'file')}</td></tr>`);
-		return `<table class="list">${rows.join('')}</table>`;
+		const MAX = 40;
+		const row = (x: ServiceGroup, about: boolean) => `<tr><td><a href="#" data-service="${esc(x.name)}"><span class="dot ${COLORS[x.category] ?? COLORS[RUNTIME]}"></span>${esc(x.name)}</a>`
+			+ `${about ? `<div class="sub">${esc(x.about)}</div>` : ''}${this.usedFor(x)}</td>`
+			+ `<td class="num">${x.calls ? plural(x.calls, 'call') : 'setup'}</td><td class="num">${plural(x.files.length, 'file')}</td></tr>`;
+		const table = (list: ServiceGroup[], about: boolean) => {
+			const rest = list.length - MAX;
+			return `<table class="list">${list.slice(0, MAX).map(x => row(x, about)).join('')}</table>`
+				+ (rest > 0 ? `<p class="hint">and ${rest} more in the "What it talks to" view.</p>` : '');
+		};
+		const out: string[] = [];
+		const named = groups.filter(x => x.named);
+		if (named.length) {
+			out.push(table(named, true));
+		}
+		const folded: [string, string, string][] = [
+			[CONFIG, 'address from configuration', 'The address is read from the setting each one is named after.'],
+			[RUNTIME, 'address decided at runtime', 'Network calls whose address is built while the code runs, named after the file they are in.'],
+		];
+		for (const [category, what, hint] of folded) {
+			const list = groups.filter(x => x.category === category);
+			if (list.length) {
+				out.push(`<details class="fold"><summary><span class="dot ${COLORS[category]}"></span>${plural(list.length, what, what.replace(/^address/, 'addresses'))}</summary>`
+					+ `<p class="hint">${hint}</p>${table(list, false)}</details>`);
+			}
+		}
+		return out.join('');
 	}
 
 	private usedFor(g: ServiceGroup): string {
@@ -492,7 +536,7 @@ export class Overview {
 			for (const s of sites) {
 				const c = s.item;
 				out.push(`<li><a href="#" data-file="${esc(file)}" data-line="${c.line}">${c.kind === 'call' ? '→' : '⚙'} line ${c.line}</a>`
-					+ ` <code>${esc(c.symbol.split(/[./]/).slice(-3).join('.'))}</code>`
+					+ ` <code>${esc(shortSymbol(c.symbol))}</code>`
 					+ ` <span class="sub">${c.function === '<module>' ? 'module level' : `in ${esc(c.function)}`}</span></li>`);
 			}
 			out.push('</ul>');
@@ -530,7 +574,7 @@ export class Overview {
 const CSS = `
 body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background);
   padding: 8px 28px 40px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
-.hero { position: relative; height: 150px; margin: 12px 0 -30px; border-radius: 8px; overflow: hidden;
+.hero { position: relative; height: 110px; margin: 12px 0 -20px; border-radius: 8px; overflow: hidden;
   background: linear-gradient(110deg, var(--vscode-textCodeBlock-background, rgba(128,128,128,.12)), var(--vscode-editor-background)); }
 .hero svg { width: 100%; height: 100%; display: block; }
 .hero .edge { fill: none; stroke: var(--vscode-foreground); stroke-opacity: .14; stroke-width: 1.2; }
@@ -542,7 +586,7 @@ body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); 
 .hero .streak { stroke: var(--vscode-foreground); stroke-width: 1.5; stroke-linecap: round; }
 .hero .chev { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke: var(--vscode-charts-green, #89d185); opacity: .7; }
 .hero .node.faint { opacity: .35; }
-.hero .mark { position: absolute; right: 0; top: 0; bottom: 0; padding: 22px 32px 0 72px; text-align: right; pointer-events: none;
+.hero .mark { position: absolute; right: 0; top: 0; bottom: 0; padding: 14px 32px 0 72px; text-align: right; pointer-events: none;
   /* the header's gradient ends in the editor colour on the right: fading into it lets a narrow panel's drawing slide under the name */
   background: linear-gradient(to right, transparent, var(--vscode-editor-background) 60px); }
 .hero .mark .name { display: block; font-family: var(--vscode-font-family); font-size: 60px; font-weight: 800; font-style: italic;
@@ -594,7 +638,7 @@ td.num { text-align: right; white-space: nowrap; color: var(--vscode-description
 .dot.c-int { background: var(--vscode-charts-purple); } .dot.c-cfg { background: var(--vscode-charts-orange); }
 .dot.c-rt { background: var(--vscode-descriptionForeground); }
 .dot.big { width: 14px; height: 14px; margin: 0; }
-.tag, .chip { font-size: .8em; padding: 1px 6px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.tag, .chip { white-space: nowrap; font-size: .8em; padding: 1px 6px; border-radius: 9px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .facts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .conn-wrap { overflow-x: auto; margin: 10px 0 4px; }
 table.conn { border-collapse: collapse; font-size: .92em; }
@@ -616,9 +660,10 @@ table.conn td { width: 34px; min-width: 34px; height: 28px; text-align: center; 
 button.cell, button.cell:hover { display: block; width: 100%; height: 28px; margin: 0; padding: 0; border-radius: 0; background: transparent;
   color: var(--vscode-foreground); font-variant-numeric: tabular-nums; font-size: .92em; }
 button.cell.lv0 { color: var(--vscode-descriptionForeground); }
-.sw.lv1, button.cell.lv1, button.cell.lv1:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 22%, transparent); }
+.sw.lv1, button.cell.lv1, button.cell.lv1:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 16%, transparent); }
 .sw.lv2, button.cell.lv2, button.cell.lv2:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 45%, transparent); }
-.sw.lv3, button.cell.lv3, button.cell.lv3:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 72%, transparent); }
+.sw.lv3, button.cell.lv3, button.cell.lv3:hover { background: color-mix(in srgb, var(--vscode-charts-blue, #3794ff) 82%, transparent); }
+button.cell.lv2, button.cell.lv3 { font-weight: 600; }
 button.cell:hover { filter: brightness(1.25); }
 button.cell:focus-visible, button.cell.on { outline: 2px solid var(--vscode-focusBorder, #0078d4); outline-offset: -2px; }
 .conn-key { font-size: .85em; color: var(--vscode-descriptionForeground); margin: 4px 0; }
@@ -647,6 +692,12 @@ ol.checklist li:last-child { border-bottom: none; }
 ol.checklist li.warn { padding: 7px 12px; margin: 4px 0; border-bottom: none; }
 ol.checklist .actions { margin: 6px 0 2px; }
 .envline code { font-size: .95em; }
+table.conn .rh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+table.conn th .total { color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family);
+  font-weight: normal; font-size: .9em; font-variant-numeric: tabular-nums; }
+details.fold { margin: 14px 0 0; }
+details.fold summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+details.fold summary:focus-visible { outline: 1px solid var(--vscode-focusBorder, #0078d4); }
 `;
 
 const SCRIPT = `
