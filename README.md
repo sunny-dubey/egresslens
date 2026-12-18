@@ -1,7 +1,7 @@
 # EgressLens
 
-[![Open VSX](https://img.shields.io/open-vsx/v/sunny-dubey/egresslens?label=Open%20VSX)](https://open-vsx.org/extension/sunny-dubey/egresslens)
-[![Downloads](https://img.shields.io/open-vsx/dt/sunny-dubey/egresslens)](https://open-vsx.org/extension/sunny-dubey/egresslens)
+[![Open VSX](https://img.shields.io/open-vsx/v/SunnyDubey/egresslens?label=Open%20VSX)](https://open-vsx.org/extension/SunnyDubey/egresslens)
+[![Downloads](https://img.shields.io/open-vsx/dt/SunnyDubey/egresslens)](https://open-vsx.org/extension/SunnyDubey/egresslens)
 [![CI](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml/badge.svg)](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
