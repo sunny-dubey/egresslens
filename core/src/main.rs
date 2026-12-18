@@ -174,18 +174,18 @@ fn project_info(root: &Path, files: &[(String, Lang)]) -> Project {
         }
     }
     let (js_workspace, js_packages) = js_packages(root);
-    let js_base = js_base_urls(root);
-    Project { local_roots, go_modules, local_names, js_workspace, js_packages, js_base }
+    let js_configs = js_configs(root);
+    Project { local_roots, go_modules, local_names, js_workspace, js_packages, js_configs, js_base_hits: Default::default() }
 }
 
-/// Every tsconfig.json / jsconfig.json that sets `baseUrl`: (its folder, relative to the root; the folders and
-/// script files directly inside the baseUrl, which bare imports resolve to before node_modules). The config is
-/// JSON with comments, so only the one key is read.
-fn js_base_urls(root: &Path) -> Vec<(String, HashSet<String>)> {
-    let key = regex::Regex::new(r#""baseUrl"\s*:\s*"([^"]*)""#).unwrap();
+/// Every tsconfig.json / jsconfig.json that sets `baseUrl` or `paths`, in path order.
+fn js_configs(root: &Path) -> Vec<classify::JsConfig> {
     let walker = ignore::WalkBuilder::new(root).standard_filters(true).max_depth(Some(8)).sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(|e| !(e.file_type().map(|t| t.is_dir()).unwrap_or(false) && SKIP_DIRS.contains(&e.file_name().to_str().unwrap_or(""))))
         .build();
+    let Ok(real_root) = root.canonicalize() else { return vec![] };
+    // inside the project, and not an installed package
+    let ours = |p: &Path| p.starts_with(&real_root) && !p.components().any(|c| c.as_os_str() == "node_modules");
     let mut out = vec![];
     for e in walker.flatten() {
         let n = e.file_name().to_str().unwrap_or("");
@@ -193,30 +193,72 @@ fn js_base_urls(root: &Path) -> Vec<(String, HashSet<String>)> {
             continue;
         }
         let Some(dir) = e.path().parent() else { continue };
-        let Some(base) = std::fs::read_to_string(e.path()).ok().and_then(|t| key.captures(&t).map(|c| c[1].to_string())) else { continue };
-        let Ok(base_dir) = dir.join(&base).canonicalize() else { continue };
-        let Ok(real_root) = root.canonicalize() else { continue };
-        if !base_dir.starts_with(&real_root) {
-            continue; // a baseUrl outside the project can't name the project's own code
-        }
-        let mut names = HashSet::new();
-        for f in std::fs::read_dir(&base_dir).into_iter().flatten().flatten() {
-            let Some(name) = f.file_name().to_str().map(|s| s.to_string()) else { continue };
-            if name.starts_with('.') || name == "node_modules" {
-                continue;
-            }
-            if f.path().is_dir() {
-                names.insert(name);
-            } else if let Some((stem, ext)) = name.rsplit_once('.') {
-                if ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].contains(&ext) {
-                    names.insert(stem.trim_end_matches(".d").to_string());
+        let Some(v) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&jsonc(&t)).ok()) else { continue };
+        let opts = &v["compilerOptions"];
+        let base_url = opts["baseUrl"].as_str();
+        let base = base_url.and_then(|b| dir.join(b).canonicalize().ok()).filter(|b| ours(b));
+        // paths are relative to baseUrl, or to the config's folder without one
+        let rel_to = base_url.map(|b| dir.join(b)).unwrap_or_else(|| dir.to_path_buf());
+        let mut paths = vec![];
+        for (key, targets) in opts["paths"].as_object().into_iter().flatten() {
+            let inside = targets.as_array().into_iter().flatten().filter_map(|t| t.as_str()).any(|t| {
+                let t = t.split('*').next().unwrap_or(t);
+                if t.split(['/', '\\']).any(|seg| seg == "node_modules") {
+                    return false; // an installed package, even before it's installed
                 }
+                let mut p = rel_to.join(t);
+                // the part before `*` may name a folder or a file prefix: check the nearest folder that exists
+                while !p.exists() && p.pop() {}
+                p.canonicalize().is_ok_and(|p| ours(&p))
+            });
+            if inside {
+                paths.push(key.strip_suffix('*').unwrap_or(key).to_string());
             }
+        }
+        if base.is_none() && paths.is_empty() {
+            continue;
         }
         let scope = dir.strip_prefix(root).map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-        out.push((scope, names));
+        out.push(classify::JsConfig { scope, base, paths });
     }
     out
+}
+
+/// JSON with comments and trailing commas (tsconfig.json) as plain JSON. Works on bytes: comments and the
+/// characters it looks for are ASCII, and everything else is copied as it is.
+fn jsonc(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            out.push(c);
+            if c == b'\\' && i + 1 < b.len() {
+                out.push(b[i + 1]);
+                i += 1;
+            } else if c == b'"' {
+                in_str = false;
+            }
+        } else if c == b'"' {
+            in_str = true;
+            out.push(c);
+        } else if b[i..].starts_with(b"//") {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        } else if b[i..].starts_with(b"/*") {
+            i = b[i + 2..].windows(2).position(|w| w == b"*/").map(|j| i + 2 + j + 2).unwrap_or(b.len());
+            continue;
+        } else if c == b',' && b[i + 1..].iter().find(|x| !x.is_ascii_whitespace()).is_some_and(|x| *x == b'}' || *x == b']') {
+            // a trailing comma
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The project's npm packages: the names of its workspace packages, and every package.json's (folder, name).

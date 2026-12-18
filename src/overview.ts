@@ -229,7 +229,7 @@ export class Overview {
 					+ '<div class="actions"><button data-cmd="scan">Rescan to continue</button></div>'
 					+ '<p class="hint">Packages already downloaded are kept, so each scan checks more of them.</p></li>'
 				: `<li><strong>${plural(u.length, 'package', 'packages')} couldn't be downloaded</strong>, so EgressLens can't tell if `
-					+ `they talk to the network: ${names}`
+					+ `${u.length === 1 ? 'it talks' : 'they talk'} to the network: ${names}`
 					+ '<p class="hint">They may be private, renamed, or not on the public registry (npm, PyPI, the Go module proxy). '
 					+ 'Installing the project\'s dependencies lets EgressLens read them.</p></li>');
 		} else if (u.length) {

@@ -37,6 +37,8 @@ pub struct Fetcher {
     direct: AtomicBool,
     /// some package wasn't downloaded because a limit was reached
     pub limited: AtomicBool,
+    /// downloads refused by MAX_DEP_REQUESTS: a summary computed while this grew is missing a dependency
+    pub refused: AtomicUsize,
     pub log: Mutex<Vec<String>>,
 }
 
@@ -57,7 +59,7 @@ impl Fetcher {
             .build().into();
         let mut f = Fetcher { dir: cache_root.join("packages"), agent, npm_versions: HashMap::new(), npm_alias: HashMap::new(), py_versions: HashMap::new(),
             py_declared: vec![], go_versions: HashMap::new(), count: AtomicUsize::new(0),
-            direct: AtomicBool::new(false), limited: AtomicBool::new(false), log: Mutex::new(vec![]) };
+            direct: AtomicBool::new(false), limited: AtomicBool::new(false), refused: AtomicUsize::new(0), log: Mutex::new(vec![]) };
         f.read_locks(root);
         f
     }
@@ -146,6 +148,7 @@ impl Fetcher {
     fn get(&self, url: &str) -> Option<Vec<u8>> {
         if !self.direct.load(Ordering::Relaxed) && self.count.fetch_add(1, Ordering::Relaxed) >= MAX_DEP_REQUESTS {
             self.limited.store(true, Ordering::Relaxed);
+            self.refused.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         let resp = self.agent.get(url).call().ok()?;
