@@ -44,12 +44,22 @@ export function areaOf(file: string): string {
 	return dirs.slice(0, 2).join('/');
 }
 
+/** A symbol as the code writes it: the core marks JavaScript's built-in globals "<global>.fetch", the code says "fetch". */
+export function shownSymbol(symbol: string): string {
+	return symbol.replace(/^<global>\./, '');
+}
+
+/** The last few parts of a symbol, enough to recognise the call: "urllib.request.urlopen", not the import path. */
+export function shortSymbol(symbol: string, parts = 3): string {
+	return shownSymbol(symbol).split(/[./]/).slice(-parts).join('.');
+}
+
 /**
  * The API as the project calls it, without the import path: "openai.AsyncOpenAI.responses.create" -> "AsyncOpenAI.responses.create",
  * "motor.motor_asyncio.AsyncIOMotorClient.find_one" -> "AsyncIOMotorClient.find_one". A module-level function keeps its module: "httpx.post".
  */
 export function operationOf(symbol: string): string {
-	const segs = symbol.split('.').filter(s => !/^__\w+__$/.test(s));
+	const segs = shownSymbol(symbol).split('.').filter(s => !/^__\w+__$/.test(s));
 	const cls = segs.findIndex((s, i) => i > 0 && /^[A-Z]/.test(s));
 	if (cls > 0) {
 		// a constructor function's result is the client: meilisearch.New(...).CreateIndex -> CreateIndex

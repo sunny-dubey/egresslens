@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **The overview stays short on large projects.** "Talks to" lists the named destinations, up to 40, and folds addresses from configuration and those decided at runtime into a collapsed group each, explained once instead of on every row. On a project with ~200 such addresses the page is a quarter of its old length.
+- **The table says how busy each part is.** Each row of "Which parts of the code talk to what" shows its total, so a row whose calls are all in columns scrolled off to the right no longer looks empty. The shades for 1–2, 3–9 and 10+ calls are easier to tell apart.
+- Group headings in the table no longer run into each other; a long one is cut short, with the full name on hover.
+- JavaScript's built-in calls show as the code writes them (`fetch`), not `<global>.fetch`.
+- "Where to start reading" puts tests and fixtures after the code they test.
+- The Python environment line only appears when the project has Python code or Python packages to check, not for a Go project with a `pyproject.toml` for its linters.
+- Rescan is a link next to the scan time instead of a third button; the header drawing is shorter; tags no longer break across lines.
+- CodeLens on a call whose address is decided at runtime reads "→ network call · address decided at runtime" without repeating the file name.
+
 ## 0.5.1
 
 - No longer marked as a preview on the VS Code Marketplace and Open VSX.
