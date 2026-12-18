@@ -1,7 +1,9 @@
 # EgressLens
 
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version-short/SunnyDubey.egresslens.svg)](https://marketplace.visualstudio.com/items?itemName=SunnyDubey.egresslens)
+[![Installs](https://vsmarketplacebadges.dev/installs-short/SunnyDubey.egresslens.svg)](https://marketplace.visualstudio.com/items?itemName=SunnyDubey.egresslens)
 [![Open VSX](https://img.shields.io/open-vsx/v/SunnyDubey/egresslens?label=Open%20VSX)](https://open-vsx.org/extension/SunnyDubey/egresslens)
-[![Downloads](https://img.shields.io/open-vsx/dt/SunnyDubey/egresslens)](https://open-vsx.org/extension/SunnyDubey/egresslens)
+[![Open VSX downloads](https://img.shields.io/open-vsx/dt/SunnyDubey/egresslens?label=Open%20VSX%20downloads)](https://open-vsx.org/extension/SunnyDubey/egresslens)
 [![CI](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml/badge.svg)](https://github.com/sunny-dubey/egresslens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -24,15 +26,15 @@ Supported languages: **Python**, **Go**, **TypeScript/JavaScript**.
 
 ## Install
 
-**Open VSX** (VSCodium, Cursor, Windsurf, Gitpod, Theia): search for **EgressLens** in the Extensions view.
-
-**VS Code** (1.100+): download the `.vsix` for your platform from the [latest release](https://github.com/sunny-dubey/egresslens/releases/latest), then run:
+**VS Code** (1.100+): search for **EgressLens** in the Extensions view, or install it from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=SunnyDubey.egresslens):
 
 ```bash
-code --install-extension egresslens-<platform>.vsix --force
+code --install-extension SunnyDubey.egresslens
 ```
 
-Platforms: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`.
+**VSCodium, Cursor, Windsurf, Antigravity, Gitpod, Theia**: search for **EgressLens** in the Extensions view. These install from [Open VSX](https://open-vsx.org/extension/SunnyDubey/egresslens).
+
+**Offline**: download the `.vsix` for your platform (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`) from the [latest release](https://github.com/sunny-dubey/egresslens/releases/latest) and run `code --install-extension egresslens-<platform>.vsix`.
 
 **From source** (needs Node 20+ and Rust):
 
@@ -47,7 +49,10 @@ code --install-extension egresslens.vsix --force
 
 Open a project and the scan starts on its own. The overview opens after the first scan. To open it later, click **EgressLens** in the status bar.
 
-Install the project's dependencies first (`.venv`, `node_modules`, `go mod download`) for the best results. EgressLens reads installed packages to work out which calls use the network. Packages that aren't installed show up as *not checked*. EgressLens never guesses about them.
+EgressLens reads the project's installed packages (`.venv`, `node_modules`, the Go module cache) to work out which calls use the network. Packages that aren't installed show up as *not checked*. EgressLens never guesses about them. To check them:
+
+- Run **EgressLens: Install dependencies**. It types the project's install command into a terminal for you to run, and rescans when the command finishes.
+- Or turn on `egresslens.fetchPackages` to download just the source of the missing packages, without installing or running anything. Results from installed packages show right away and update when the downloads finish.
 
 The scanner also works on its own: `egresslens scan <folder>` prints one JSON object per line. The output format isn't stable yet.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- No longer marked as a preview on the VS Code Marketplace and Open VSX.
+- README: install from the VS Code Marketplace, and how to check packages that aren't installed.
+
 ## 0.5.0
 
 - **Results appear right away when package downloads are on.** With `egresslens.fetchPackages`, the overview used to stay empty until every package not installed had been downloaded and read, which took minutes on a large project. Now the results from the installed packages show within seconds, the Getting started checklist says which packages are being downloaded, and the results update when the downloads finish. The final results are the same as before.
