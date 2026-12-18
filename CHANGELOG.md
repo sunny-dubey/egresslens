@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: when a scan was restarted (the Python environment arriving a moment after the folder opened, or a setting changing), the replaced scan's exit marked the new one as finished, so the overview showed nothing while it was still scanning. A replaced scan's leftover output is also ignored now.
+
 ## 0.4.0
 
 - **The map is now a table.** "Which parts of the code talk to what" has a row per part of your code and a column per thing it talks to, with the calls counted in each cell and related things grouped under one heading. On a real project the map's lines crossed into a tangle you had to click through; the table reads at a glance, works with the keyboard and screen readers, and clicking a number lists the exact lines. Cytoscape.js is no longer bundled, so the extension is smaller and has one dependency fewer.
