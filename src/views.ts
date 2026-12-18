@@ -1,6 +1,7 @@
 // Sidebar trees and inline labels, worded for someone who has never seen this codebase.
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { shortSymbol, shownSymbol } from './insight';
 import { CATEGORY_ORDER, CATEGORY_TEXT, CallSite, CONFIG, ENV_KIND_LABEL, ENV_KIND_TITLES, EnvVar, HTTP, INTERNAL, Located, Model, mustSet, PACKAGE, RUNTIME, ServiceGroup } from './model';
 
 export const CATEGORY_ICONS: Record<string, string> = {
@@ -180,14 +181,14 @@ export class ServicesTree implements vscode.TreeDataProvider<SNode> {
 			return item;
 		}
 		const { file, item: c } = n.site;
-		const short = c.symbol.split(/[./]/).slice(-2).join('.');
+		const short = shortSymbol(c.symbol, 2);
 		const item = new vscode.TreeItem(short);
 		const where = c.function === '<module>' ? 'module level' : `in ${c.function}`;
 		item.description = `line ${c.line} · ${where}`;
 		item.iconPath = new vscode.ThemeIcon(c.kind === 'call' ? 'arrow-right' : 'gear');
 		item.tooltip = new vscode.MarkdownString(
 			`**${c.kind === 'call' ? 'Talks to' : 'Sets up a client for'} ${c.service}**\n\n` +
-			`\`${c.symbol}\` at ${file}:${c.line}\n\n_${VIA_TEXT[c.via] ?? c.via}_`);
+			`\`${shownSymbol(c.symbol)}\` at ${file}:${c.line}\n\n_${VIA_TEXT[c.via] ?? c.via}_`);
 		item.command = openAt(this.root, file, c.line, c.col);
 		return item;
 	}
@@ -336,7 +337,7 @@ export class Lenses implements vscode.CodeLensProvider {
 		return this.model.callsIn(f.path).map(c => {
 			const range = new vscode.Range(c.line - 1, 0, c.line - 1, 0);
 			const verb = c.kind === 'call' ? '→' : '⚙ client for';
-			const title = c.category === RUNTIME ? `→ network call (${c.service})`
+			const title = c.category === RUNTIME ? '→ network call · address decided at runtime'
 				: c.category === CONFIG ? `→ address from ${c.service}${c.package ? ` · via ${c.package}` : ''}`
 					: `${verb} ${c.service}${c.category === PACKAGE ? '' : ` · ${c.category}`}`;
 			return new vscode.CodeLens(range, { title, command: 'egresslens.showService', arguments: [c.service] });
