@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Installing dependencies rescans when it's done.** "Install dependencies" still only types the command into a terminal for you to run; once it finishes successfully, EgressLens now rescans by itself, and if it fails it says so with the exit code. The message names the command and says to press Enter in the terminal. Needs the terminal's shell integration (on by default for bash, zsh, fish and PowerShell); without it, the Rescan button works as before.
+- Fixed: when a scan was restarted (the Python environment arriving a moment after the folder opened, or a setting changing), the replaced scan's exit marked the new one as finished, so the overview showed nothing while it was still scanning. A replaced scan's leftover output is also ignored now.
 
 ## 0.4.1
 
