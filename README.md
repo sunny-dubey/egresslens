@@ -74,7 +74,7 @@ For Python, EgressLens reads packages from the environment VS Code has already s
 
 **Overview page**: opens the first time you scan a project, or any time from the status bar.
 - **Summary**: what the project talks to.
-- **Map**: the parts of your code on the left, everything they talk to on the right, with lines weighted by calls. Things that belong together sit in one box, and every box says why: addresses on the same site (`googleapis.com`), packages built on each other (`motor` on `pymongo`), look-alike SDKs (`openai` and `anthropic`), packages that share a topic. Scroll to zoom, click a box to zoom onto it, click anything to see what it's connected to, double-click a service for its page. The layout is computed, not random, so the same project always draws the same map.
+- **Which parts of the code talk to what**: a table with a row per part of your code and a column per thing it talks to, each cell counting the calls. Things that belong together sit side by side under one heading: addresses on the same site (`googleapis.com`), packages built on each other (`motor` on `pymongo`), look-alike SDKs (`openai` and `anthropic`), packages that share a topic. Click a number to list the lines behind it, or a column to open its page. Sorted, not random, so the same project always gives the same table.
 - **Keys you need**, with the line where each one is read.
 - **Where to start reading**: the files that touch the most services.
 - **Service pages**: one per service or package, with its description and homepage, the hosts it connects to, how it reaches the network, its settings, and every call site.
@@ -186,8 +186,9 @@ MIT licensed, built only on open-source components:
 - tree-sitter and its official grammars;
 - ripgrep's `ignore` crate;
 - rayon, regex and serde;
-- ureq, flate2, tar and zip for the optional downloads;
-- [Cytoscape.js](https://js.cytoscape.org) (MIT) to draw the map, bundled with the extension: the overview loads nothing from the network.
+- ureq, flate2, tar and zip for the optional downloads.
+
+The overview loads nothing from the network.
 
 ## Contributing
 
