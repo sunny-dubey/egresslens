@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - **The overview stays short on large projects.** "Talks to" lists the named destinations, up to 40, and folds addresses from configuration and those decided at runtime into a collapsed group each, explained once instead of on every row. On a project with ~200 such addresses the page is a quarter of its old length.
 - **The table says how busy each part is.** Each row of "Which parts of the code talk to what" shows its total, so a row whose calls are all in columns scrolled off to the right no longer looks empty. The shades for 1–2, 3–9 and 10+ calls are easier to tell apart.
