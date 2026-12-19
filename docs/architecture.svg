@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="660" viewBox="0 0 1320 660" color="#0f1a2e" font-family="Figtree, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="The VS Code extension host spawns the Rust core once per scan and reads JSON lines from it. The core runs three phases: file walk, package summaries, and parse and classify. It reads the workspace, installed packages and two caches, and only downloads from public registries when the user opts in.">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+<marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b87800"/></marker>
+</defs>
+<rect width="1320" height="660" fill="#ffffff"/>
+
+<rect x="20" y="60" width="380" height="460" rx="14" fill="none" stroke="#0B3A82" stroke-width="2"/>
+<text x="36" y="88" font-size="15" font-weight="800" fill="currentColor">VS Code extension host <tspan font-weight="400" fill="#4a5670">· TypeScript · display only</tspan></text>
+
+<rect x="40" y="100" width="340" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="52" y="121" font-size="13" font-weight="800" fill="currentColor">extension.ts</text>
+<text x="52" y="139" font-size="11.5" fill="#4a5670">activate · commands · rescan on save / settings</text>
+
+<rect x="40" y="180" width="160" height="56" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="52" y="202" font-size="13" font-weight="800" fill="currentColor">pyenv.ts</text>
+<text x="52" y="220" font-size="11.5" fill="#4a5670">selected Python env</text>
+
+<rect x="220" y="180" width="160" height="56" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="232" y="202" font-size="13" font-weight="800" fill="currentColor">Scanner</text>
+<text x="232" y="220" font-size="11.5" fill="#4a5670">spawn · read stdout</text>
+
+<line x1="300" y1="150" x2="300" y2="178" stroke="currentColor" marker-end="url(#a)"/>
+<text x="294" y="169" font-size="11" text-anchor="end" fill="#4a5670">scanAll · scanFiles</text>
+<line x1="200" y1="208" x2="218" y2="208" stroke="currentColor" marker-end="url(#a)"/>
+
+<rect x="40" y="268" width="340" height="66" rx="8" fill="#dce7fb" stroke="#0B3A82" stroke-width="1.5"/>
+<text x="52" y="290" font-size="13" font-weight="800" fill="currentColor">Model · single source of truth</text>
+<text x="52" y="308" font-size="11.5" fill="#4a5670">files · packages · unchecked · documented env names</text>
+<text x="52" y="324" font-size="11.5" fill="#4a5670">services() · envVars() · transports() → onDidChange</text>
+
+<line x1="300" y1="236" x2="300" y2="266" stroke="currentColor" marker-end="url(#a)"/>
+<text x="294" y="256" font-size="11" text-anchor="end" fill="#4a5670">set · setDeps · notify</text>
+
+<path d="M210,334 V350 M94,350 H326" fill="none" stroke="currentColor"/>
+<line x1="94" y1="350" x2="94" y2="364" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="210" y1="350" x2="210" y2="364" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="326" y1="350" x2="326" y2="364" stroke="currentColor" marker-end="url(#a)"/>
+
+<rect x="40" y="366" width="108" height="56" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="94" y="389" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Sidebar</text>
+<text x="94" y="407" font-size="11.5" text-anchor="middle" fill="#4a5670">services · env</text>
+<rect x="156" y="366" width="108" height="56" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="210" y="389" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">CodeLens</text>
+<text x="210" y="407" font-size="11.5" text-anchor="middle" fill="#4a5670">+ status bar</text>
+<rect x="272" y="366" width="108" height="56" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="326" y="389" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Overview</text>
+<text x="326" y="407" font-size="11.5" text-anchor="middle" fill="#4a5670">webview · CSP</text>
+
+<rect x="40" y="446" width="224" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="52" y="467" font-size="13" font-weight="800" fill="currentColor">actions.ts</text>
+<text x="52" y="485" font-size="11.5" fill="#4a5670">types install cmd · fetch consent</text>
+<rect x="272" y="446" width="108" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="326" y="467" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">insight.ts</text>
+<text x="326" y="485" font-size="11.5" text-anchor="middle" fill="#4a5670">+ notes.ts</text>
+<line x1="326" y1="446" x2="326" y2="424" stroke="currentColor" marker-end="url(#a)"/>
+
+<line x1="380" y1="198" x2="558" y2="198" stroke="#b87800" stroke-width="2.5" marker-end="url(#am)"/>
+<text x="470" y="174" font-size="11.5" text-anchor="middle" fill="currentColor" font-weight="600">spawn, once per scan</text>
+<text x="470" y="190" font-size="11" text-anchor="middle" fill="#4a5670" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">scan &lt;root&gt; [options]</text>
+<line x1="560" y1="222" x2="382" y2="222" stroke="#b87800" stroke-width="2.5" marker-end="url(#am)"/>
+<text x="470" y="242" font-size="11.5" text-anchor="middle" fill="currentColor" font-weight="600">JSON lines on stdout</text>
+<text x="470" y="258" font-size="11" text-anchor="middle" fill="#4a5670">file · deps · done, streamed</text>
+
+<rect x="560" y="60" width="740" height="460" rx="14" fill="none" stroke="#0B3A82" stroke-width="2"/>
+<text x="576" y="88" font-size="15" font-weight="800" fill="currentColor">egresslens core <tspan font-weight="400" fill="#4a5670">· Rust · one process per scan · all detection</tspan></text>
+
+<rect x="580" y="100" width="700" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="592" y="121" font-size="13" font-weight="800" fill="currentColor">main.rs</text>
+<text x="592" y="139" font-size="11.5" fill="#4a5670">parse args · run one pass, or two with --fetch · stream results · save the file cache · stats</text>
+
+<rect x="580" y="176" width="220" height="34" rx="6" fill="#0B3A82"/>
+<text x="690" y="198" font-size="13" font-weight="800" text-anchor="middle" fill="#ffffff">Phase 1 · every file</text>
+<rect x="820" y="176" width="220" height="34" rx="6" fill="#0B3A82"/>
+<text x="930" y="198" font-size="13" font-weight="800" text-anchor="middle" fill="#ffffff">Phase 2 · packages</text>
+<rect x="1060" y="176" width="220" height="34" rx="6" fill="#0B3A82"/>
+<text x="1170" y="198" font-size="13" font-weight="800" text-anchor="middle" fill="#ffffff">Phase 3 · findings</text>
+<line x1="800" y1="193" x2="818" y2="193" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="1040" y1="193" x2="1058" y2="193" stroke="currentColor" marker-end="url(#a)"/>
+<text x="810" y="168" font-size="11" text-anchor="middle" fill="#4a5670">import specs</text>
+<text x="1050" y="168" font-size="11" text-anchor="middle" fill="#4a5670">network? installed?</text>
+
+<rect x="580" y="222" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="592" y="243" font-size="13" font-weight="800" fill="currentColor">walk</text>
+<text x="592" y="261" font-size="11.5" fill="#4a5670">gitignore-aware · sorted</text>
+<rect x="580" y="288" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="592" y="309" font-size="13" font-weight="800" fill="currentColor">quick_imports</text>
+<text x="592" y="327" font-size="11.5" fill="#4a5670">regex scan, no parsing</text>
+<rect x="580" y="354" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="592" y="375" font-size="13" font-weight="800" fill="currentColor">file cache check</text>
+<text x="592" y="393" font-size="11.5" fill="#4a5670">size · mtime · CRC-32 → reuse</text>
+<line x1="690" y1="272" x2="690" y2="286" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="690" y1="354" x2="690" y2="340" stroke="currentColor" marker-end="url(#a)"/>
+
+<rect x="820" y="222" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="832" y="243" font-size="13" font-weight="800" fill="currentColor">deps.rs · Resolver</text>
+<text x="832" y="261" font-size="11.5" fill="#4a5670">find package · metadata · memo</text>
+<rect x="820" y="288" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="832" y="309" font-size="13" font-weight="800" fill="currentColor">graph.rs · summarise</text>
+<text x="832" y="327" font-size="11.5" fill="#4a5670">fixpoint down to the seeds</text>
+<rect x="820" y="354" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45" stroke-dasharray="5 4"/>
+<text x="832" y="375" font-size="13" font-weight="800" fill="currentColor">fetch.rs <tspan font-weight="400" fill="#4a5670">(opt-in)</tspan></text>
+<text x="832" y="393" font-size="11.5" fill="#4a5670">download source, never run</text>
+<line x1="930" y1="272" x2="930" y2="286" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="930" y1="354" x2="930" y2="340" stroke="currentColor" stroke-dasharray="3 3" marker-end="url(#a)"/>
+
+<rect x="1060" y="222" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="1072" y="243" font-size="13" font-weight="800" fill="currentColor">prefilter</text>
+<text x="1072" y="261" font-size="11.5" fill="#4a5670">parse only files that matter</text>
+<rect x="1060" y="288" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="1072" y="309" font-size="13" font-weight="800" fill="currentColor">extract.rs</text>
+<text x="1072" y="327" font-size="11.5" fill="#4a5670">tree-sitter → FileFacts</text>
+<rect x="1060" y="354" width="220" height="50" rx="8" fill="#f1f5fc" stroke="currentColor" stroke-opacity=".45"/>
+<text x="1072" y="375" font-size="13" font-weight="800" fill="currentColor">classify.rs</text>
+<text x="1072" y="393" font-size="11.5" fill="#4a5670">verdict → name + via</text>
+<line x1="1170" y1="272" x2="1170" y2="286" stroke="currentColor" marker-end="url(#a)"/>
+<line x1="1170" y1="338" x2="1170" y2="352" stroke="currentColor" marker-end="url(#a)"/>
+<path d="M1060,379 H1050 V247 H1042" fill="none" stroke="currentColor" stroke-dasharray="4 3" marker-end="url(#a)"/>
+
+<text x="690" y="428" font-size="11.5" text-anchor="middle" fill="#4a5670">parallel (rayon)</text>
+<text x="930" y="428" font-size="11.5" text-anchor="middle" fill="#4a5670">sequential · cached machine-wide</text>
+<text x="1170" y="424" font-size="11.5" text-anchor="middle" fill="#4a5670">parsing in parallel; classify</text>
+<text x="1170" y="439" font-size="11.5" text-anchor="middle" fill="#4a5670">asks the Resolver each verdict</text>
+
+<rect x="580" y="452" width="700" height="48" rx="8" fill="none" stroke="#b87800" stroke-width="2"/>
+<text x="592" y="472" font-size="13" font-weight="800" fill="currentColor">lang/ · seeds</text>
+<text x="592" y="490" font-size="11.5" fill="#4a5670">grammars · node kinds generated by build.rs · import parsers · seeds: the standard library's outbound network calls</text>
+
+<rect x="110" y="560" width="200" height="76" rx="10" fill="#f3f3ef" stroke="currentColor" stroke-opacity=".45"/>
+<text x="210" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">.env.example files</text>
+<text x="210" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">variable names only</text>
+<text x="210" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">a real .env is never read</text>
+<line x1="210" y1="558" x2="210" y2="523" stroke="currentColor" marker-end="url(#a)"/>
+<text x="216" y="545" font-size="11" fill="#4a5670">reads</text>
+
+<rect x="560" y="560" width="136" height="76" rx="10" fill="#f3f3ef" stroke="currentColor" stroke-opacity=".45"/>
+<text x="628" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Workspace</text>
+<text x="628" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">project source</text>
+<text x="628" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">read, never run</text>
+<line x1="628" y1="558" x2="628" y2="523" stroke="currentColor" marker-end="url(#a)"/>
+<text x="634" y="545" font-size="11" fill="#4a5670">reads</text>
+
+<rect x="711" y="560" width="136" height="76" rx="10" fill="#f3f3ef" stroke="currentColor" stroke-opacity=".45"/>
+<text x="779" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Installed pkgs</text>
+<text x="779" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">.venv · node_modules</text>
+<text x="779" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">Go module cache</text>
+<line x1="779" y1="558" x2="779" y2="523" stroke="currentColor" marker-end="url(#a)"/>
+<text x="785" y="545" font-size="11" fill="#4a5670">reads</text>
+
+<rect x="862" y="560" width="136" height="76" rx="10" fill="#f3f3ef" stroke="currentColor" stroke-opacity=".45"/>
+<text x="930" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">File cache</text>
+<text x="930" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">scan-cache.json</text>
+<text x="930" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">CACHE_VERSION</text>
+<line x1="930" y1="558" x2="930" y2="523" stroke="currentColor" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="936" y="545" font-size="11" fill="#4a5670">read · write</text>
+
+<rect x="1013" y="560" width="136" height="76" rx="10" fill="#f3f3ef" stroke="currentColor" stroke-opacity=".45"/>
+<text x="1081" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Summary cache</text>
+<text x="1081" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">machine-wide</text>
+<text x="1081" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">ENGINE + version</text>
+<line x1="1081" y1="558" x2="1081" y2="523" stroke="currentColor" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="1087" y="545" font-size="11" fill="#4a5670">read · write</text>
+
+<rect x="1164" y="560" width="136" height="76" rx="10" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-dasharray="5 4"/>
+<text x="1232" y="584" font-size="13" font-weight="800" text-anchor="middle" fill="currentColor">Registries</text>
+<text x="1232" y="602" font-size="11.5" text-anchor="middle" fill="#4a5670">npm · PyPI · Go proxy</text>
+<text x="1232" y="618" font-size="11.5" text-anchor="middle" fill="#4a5670">trusted + consent</text>
+<line x1="1232" y1="558" x2="1232" y2="523" stroke="currentColor" stroke-dasharray="3 3" marker-end="url(#a)"/>
+<text x="1238" y="545" font-size="11" fill="#4a5670">--fetch</text>
+</svg>
